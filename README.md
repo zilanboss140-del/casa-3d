@@ -37,8 +37,8 @@ Visualização de conceito: a construção requer projecto licenciado por arquit
 ## Comando por movimento (telemóvel → PC)
 O telemóvel funciona como dispositivo de rastreamento: caminha fisicamente e a personagem acompanha no monitor do PC.
 
-1. No PC, dê duplo clique em **`Iniciar-Comando.cmd`** (ou `npm run comando`). Abre a casa em `http://localhost:8090` com um QR Code.
-2. Digitalize o QR com o telemóvel e toque em **Autorizar e começar** (câmara + sensores). Não é preciso tocar mais.
+1. No PC, abra **Casa 3D - Comando** (atalho no ambiente de trabalho, ou `Iniciar-Comando.cmd`).
+2. Leia o **QR permanente** com o telemóvel (serve sempre, mesmo após reiniciar o PC: abre `ligar.html`, que encontra o endereço actual do PC sozinho). Toque uma vez no ecrã para autorizar câmara e sensores.
 3. Segure o telemóvel à frente do peito, câmara traseira para a frente, e caminhe.
 
 | Telemóvel | Tecnologia | O que é medido |

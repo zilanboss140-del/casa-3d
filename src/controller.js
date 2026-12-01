@@ -43,7 +43,7 @@ function connect() {
       localStorage.removeItem(TK);
       if (code && e.code === 4001 && token) { setTimeout(connect, 200); return; }
       setStatus('bad', e.code === 4004 ? 'Sessão terminada — digitalize o novo QR no PC' : e.reason || 'Código expirado — digitalize o QR novamente');
-      stopped = true; return;
+      stopped = true; downSince = 0; return;
     }
     if (e.code === 4000) { setStatus('bad', e.reason || 'Desligado'); stopped = true; return; }
     setStatus('wait', 'Ligação perdida — a reconectar…');
