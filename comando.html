@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1113">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Rastreamento — Casa 3D</title>
+<style>
+:root{--txt:#f2f1ee;--mut:#b5b1aa;--gold:#c9a46a;--ok:#5fbf7a;--bad:#e0705f;--warn:#e3b04f}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#0f1113;color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;user-select:none;-webkit-user-select:none;overflow:hidden;touch-action:none}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55}
+#ov{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:max(16px,env(safe-area-inset-top)) 16px max(18px,env(safe-area-inset-bottom));pointer-events:none}
+.box{background:rgba(12,13,14,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:12px 14px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pill{display:flex;align-items:center;gap:7px;font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}.dot.wait{background:var(--warn)}
+#mode{font-size:12px;color:var(--gold);letter-spacing:.5px;text-transform:uppercase}
+.mid{display:flex;justify-content:center}
+#alert{max-width:340px;text-align:center;font-size:16px;font-weight:600;border-color:rgba(227,176,79,.5)}
+.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font:12.5px/1.5 ui-monospace,Consolas,monospace;color:var(--mut)}
+.grid b{display:block;color:var(--txt);font-size:15px;font-weight:500}
+#trail{width:100%;height:110px;margin-top:8px;border-radius:10px;background:rgba(255,255,255,.04)}
+.room{margin-top:6px;font-size:13px;color:var(--mut)}.room b{color:var(--gold)}
+#start{position:fixed;inset:0;background:#0f1113;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;z-index:5}
+#start h1{font-weight:300;margin:0;font-size:26px}
+#start p{color:var(--mut);margin:0;max-width:340px;font-size:14px}
+#start ul{color:var(--mut);text-align:left;font-size:13.5px;max-width:330px;padding-left:20px;margin:0}
+#bStart{width:min(320px,90%);padding:17px;border-radius:999px;border:0;background:var(--gold);color:#17130c;font:600 15px "Segoe UI",system-ui,sans-serif;letter-spacing:1.5px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted class="hidden"></video>
+<div id="ov">
+  <div class="box top">
+    <div class="pill"><span class="dot" id="dot"></span><span id="status">A ligar ao PC…</span></div>
+    <div id="mode">—</div>
+  </div>
+  <div class="mid"><div class="box hidden" id="alert"></div></div>
+  <div class="box">
+    <div class="grid">
+      <div>X<b id="vX">0.00</b></div><div>Z<b id="vZ">0.00</b></div><div>Altura<b id="vY">0.00</b></div>
+      <div>Rotação<b id="vYaw">0°</b></div><div>Olhar<b id="vPitch">0°</b></div><div>Velocidade<b id="vSpd">0.0</b></div>
+    </div>
+    <canvas id="trail" width="600" height="220"></canvas>
+    <div class="room">Na casa: <b id="room">—</b> · latência <b id="lat">—</b> · <span id="hz">0</span> Hz</div>
+  </div>
+</div>
+
+<div id="start">
+  <h1>Rastreamento de movimento</h1>
+  <p>O telemóvel vai acompanhar os seus passos e a sua rotação e reproduzi-los na casa 3D do computador.</p>
+  <ul>
+    <li>Segure o telemóvel à frente do peito, de pé, com a câmara traseira a apontar em frente.</li>
+    <li>Esteja num local iluminado, com objectos à volta (a câmara precisa de textura).</li>
+    <li>Depois de autorizar, não é preciso tocar mais no ecrã.</li>
+  </ul>
+  <button id="bStart">AUTORIZAR E COMEÇAR</button>
+  <p id="startMsg"></p>
+</div>
+<canvas id="xrgl" class="hidden"></canvas>
+<script src="comando.js" type="module"></script>
+</body>
+</html>

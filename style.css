@@ -89,3 +89,18 @@ select{width:100%;padding:8px;border-radius:9px;background:#1b1e21;border:1px so
 }
 @media (min-width:821px) and (pointer:fine){#menuBtn{display:none!important}}
 body.shot #panel,body.shot #menuBtn,body.shot #minimap,body.shot #roomTag,body.shot #help,body.shot #landing{display:none!important}
+.remote-st{font-size:13px;color:var(--mut)}.remote-st .ok{color:#7fd197;font-weight:600}
+.remote-stats{font:11.5px/1.5 ui-monospace,Consolas,monospace;color:var(--mut);margin:4px 0 8px;min-height:2px}
+.gold-chip{border-color:var(--gold)!important;color:var(--gold2);margin-bottom:4px}
+.chip:disabled{opacity:.4;cursor:not-allowed}
+#trackBanner{position:fixed;z-index:26;top:62px;left:50%;transform:translateX(-50%);max-width:min(620px,90vw);padding:10px 16px;border-radius:12px;background:rgba(60,40,10,.88);border:1px solid rgba(227,176,79,.6);color:#ffe2a6;font-size:13.5px;text-align:center;pointer-events:none}
+#pairModal{position:fixed;inset:0;z-index:45;background:rgba(6,7,8,.72);display:flex;align-items:center;justify-content:center;padding:16px}
+.pm-card{position:relative;background:#14171a;border:1px solid var(--line);border-radius:20px;padding:24px 26px;max-width:420px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+.pm-card h2{margin:6px 0 14px;font-weight:400;font-size:22px}
+.pm-card canvas{width:260px;height:260px;border-radius:14px;background:#fff;padding:8px}
+.pm-code{margin-top:10px;color:var(--mut);font-size:13.5px}.pm-code b{color:var(--gold2);font-size:18px;letter-spacing:2px}
+.pm-url{font:11.5px ui-monospace,Consolas,monospace;color:#7d7a75;word-break:break-all;margin-top:6px}
+.pm-net{font-size:12px;color:#9fd1ae;margin-top:4px}
+.pm-card ol{text-align:left;color:#cfccc6;font-size:13px;padding-left:20px;margin:12px 0}
+.pm-x{position:absolute;right:12px;top:10px}
+#pairLanding{grid-column:1/-1;border-color:var(--gold);color:var(--gold2)}

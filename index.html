@@ -28,6 +28,7 @@
       <button class="btn gold" data-go="walk">Entrar na casa</button>
       <button class="btn" data-go="exterior">Explorar exterior</button>
       <button class="btn" data-go="tour">Visita virtual</button>
+      <button class="btn hidden" id="pairLanding">Comando por movimento</button>
     </div>
     <div class="ln-hint" id="lnHint"></div>
   </div>
@@ -52,6 +53,12 @@
     <div class="grid2" id="cams"></div>
     <h3>Compartimentos</h3>
     <div class="rooms" id="rooms"></div>
+    <h3>Comando por movimento</h3>
+    <div class="remote-st" id="remoteStatus">A verificar…</div>
+    <div class="remote-stats" id="remoteStats"></div>
+    <button class="chip wide gold-chip" id="pairBtn">Ligar telemóvel (QR Code)</button>
+    <label class="switch"><input type="checkbox" id="remoteOn" checked><span></span>Controlo pelo telemóvel (teclado e rato continuam activos)</label>
+    <p class="note" id="remoteHelp">Para usar o telemóvel como comando de movimento, abra o projecto no PC com <b>Iniciar-Comando.cmd</b> (pasta casa-3d).</p>
     <h3>Iluminação</h3>
     <label class="row">Hora do dia <output id="hourOut">15:00</output></label>
     <input type="range" id="hour" min="6" max="21.5" step="0.25" value="15">
@@ -78,6 +85,24 @@
 
 <!-- HUD -->
 <div id="roomTag" class="hidden"></div>
+<div id="trackBanner" class="hidden"></div>
+<div id="pairModal" class="hidden">
+  <div class="pm-card">
+    <button class="icon pm-x" id="pairClose" aria-label="Fechar">✕</button>
+    <div class="ln-kicker">Comando por movimento</div>
+    <h2>Digitalize com o telemóvel</h2>
+    <canvas id="pairQR" width="300" height="300"></canvas>
+    <div class="pm-code">Código <b id="pairCode">—</b> · expira em <span id="pairExp">—</span></div>
+    <div class="pm-url" id="pairUrl"></div>
+    <div class="pm-net" id="pairNet"></div>
+    <ol>
+      <li>Aponte a câmara do telemóvel para o QR e abra a página.</li>
+      <li>Toque em <b>Autorizar e começar</b> e aceite câmara e sensores.</li>
+      <li>Segure o telemóvel à frente do peito, câmara para a frente, e caminhe.</li>
+    </ol>
+    <button class="chip" id="pairNew">Gerar novo código</button>
+  </div>
+</div>
 <div id="toast"></div>
 <canvas id="minimap" class="hidden" width="300" height="400"></canvas>
 <div id="help" class="hidden"></div>

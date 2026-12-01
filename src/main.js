@@ -4,6 +4,8 @@ import { Sky } from 'three/addons/objects/Sky.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { createMaterials, setAnisotropy, FLOOR_OPTIONS, WALL_COLORS, ACCENT_COLORS } from './materials.js';
 import { buildHouse, ROOMS, toW, LOT } from './house.js';
+import { remote, initRemote, drawQR, newCode, sendToPhone } from './remote.js';
+import { rotY } from './motion.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -215,6 +217,7 @@ function teleport(room) {
   player.yaw = yawTo(lx - sx, ly - sy);
   player.pitch = room.ext ? 0.02 : -0.06;
   gyro.calYaw = player.yaw; gyro.needCal = true;
+  remote.needAlign = true; remote.pending = [0, 0];
   flash(room.name);
 }
 function currentRoom(p) {
@@ -257,7 +260,9 @@ function rigYaw() { fpCam.getWorldDirection(tmpV); return Math.atan2(-tmpV.x, -t
 function updatePlayer(dt) {
   const xr = renderer.xr.isPresenting;
   // orientação
-  if (gyro.on && gyro.has && !xr) {
+  const remoteOn = remoteActive();
+  if (remoteOn) applyRemoteLook(dt);
+  if (gyro.on && gyro.has && !xr && !remoteOn) {
     const q = gyroQuat();
     if (gyro.needCal) { geul.setFromQuaternion(q, 'YXZ'); gyro.offset = gyro.calYaw - geul.y; gyro.needCal = false; }
     rig.rotation.y = gyro.offset;
@@ -295,6 +300,7 @@ function updatePlayer(dt) {
     player.bob += dt * speed * 6;
     if (state.mode === 'tour') setMode('walk');
   }
+  if (remoteOn) applyRemoteMove(dt);
   player.pos.x = THREE.MathUtils.clamp(player.pos.x, -30, 40);
   player.pos.z = THREE.MathUtils.clamp(player.pos.z, -25, 22);
   // salto e gravidade
@@ -302,10 +308,89 @@ function updatePlayer(dt) {
   player.pos.y = Math.max(0, player.pos.y + player.vy * dt);
   if (player.pos.y === 0) player.vy = Math.max(0, player.vy);
   rig.position.set(player.pos.x, player.pos.y, player.pos.z);
-  if (!xr) fpCam.position.y = 1.62 + (len > 0.05 && player.pos.y === 0 ? Math.sin(player.bob) * 0.025 : 0);
+  if (!xr) fpCam.position.y = 1.62 + (remoteOn && remote.target.m === 'xr' ? THREE.MathUtils.clamp(remote.target.y, -0.7, 0.25) : 0) + (len > 0.05 && player.pos.y === 0 ? Math.sin(player.bob) * 0.025 : 0);
 }
 const xrTurn = { lock: false };
 function jump() { if (player.pos.y < 0.01) player.vy = 3.6; }
+
+// ---------------- Comando por movimento (telemóvel) ----------------
+function remoteActive() {
+  return remote.linked && remote.enabled && remote.target && performance.now() - remote.lastMsgT < 1500 && !renderer.xr.isPresenting;
+}
+function applyRemoteLook(dt) {
+  const t = remote.target;
+  if (remote.needAlign) { remote.baseYaw = player.yaw - t.yaw; remote.needAlign = false; }
+  const k = 1 - Math.exp(-dt / 0.035);                       // estabilização (~35 ms)
+  player.yaw = angLerp(player.yaw, remote.baseYaw + t.yaw, k);
+  player.pitch += (THREE.MathUtils.clamp(t.pitch, -1.3, 1.3) - player.pitch) * k;
+}
+let bumpT = 0;
+function applyRemoteMove(dt) {
+  const [px, pz] = remote.pending;
+  if (!px && !pz) return;
+  // deslocamento físico detectado → referencial da casa (alinhado com a rotação actual)
+  const [wx, wz] = rotY(px, pz, remote.baseYaw);
+  const L = Math.hypot(wx, wz);
+  const maxStep = (remote.target.m === 'xr' ? 4.0 : 1.9) * dt;  // suaviza passos discretos do modo visual-inercial
+  const k = L > maxStep ? maxStep / L : 1;
+  const mx = wx * k, mz = wz * k;
+  remote.pending = [px * (1 - k), pz * (1 - k)];
+  let blocked = false;
+  if (!collides(player.pos.x + mx, player.pos.z)) player.pos.x += mx; else blocked = true;
+  if (!collides(player.pos.x, player.pos.z + mz)) player.pos.z += mz; else blocked = true;
+  if (blocked) {
+    remote.pending = [0, 0];                                 // não acumular movimento contra a parede
+    const now = performance.now();
+    if (now - bumpT > 400) { bumpT = now; sendToPhone(['bump']); }
+  }
+  player.bob += dt * L * 40;
+}
+function buildRemoteUI() {
+  const modal = $('pairModal');
+  const openPair = () => { modal.classList.remove('hidden'); $('panel').classList.remove('open'); if (remote.info) showSession(remote.info); };
+  $('pairBtn').onclick = openPair;
+  $('pairLanding').onclick = openPair;
+  $('pairClose').onclick = () => modal.classList.add('hidden');
+  $('pairNew').onclick = () => newCode();
+  $('remoteOn').onchange = (e) => { remote.enabled = e.target.checked; remote.needAlign = true; remote.pending = [0, 0]; };
+  let lastUrl = '';
+  function showSession(s) {
+    if (s.url && s.url !== lastUrl) { lastUrl = s.url; drawQR($('pairQR'), s.url); }
+    $('pairCode').textContent = s.code ? s.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '—';
+    $('pairUrl').textContent = s.url || 'Sem rede — ligue o PC ao Wi-Fi';
+    $('pairNet').textContent = s.tunnel ? 'Ligação segura HTTPS (túnel) — funciona em Android e iPhone' : 'Rede local (aceite o aviso de certificado no telemóvel)';
+    state.codeExp = s.exp;
+  }
+  setInterval(() => {
+    if (state.codeExp) { const left = Math.max(0, Math.round((state.codeExp - Date.now()) / 1000)); $('pairExp').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; }
+    const t = remote.target, on = remote.linked;
+    $('remoteStatus').innerHTML = !remote.hub ? 'Indisponível nesta versão online'
+      : on ? `<b class="ok">Telemóvel ligado</b> · ${t ? (t.m === 'xr' ? '6DoF ARCore' : 'visual-inercial') : 'a aguardar sensores'}` : 'Nenhum telemóvel ligado';
+    $('remoteStats').textContent = on && t ? `X ${t.x.toFixed(2)} · Z ${(-t.z).toFixed(2)} · Y ${t.y.toFixed(2)} · ${t.v.toFixed(1)} m/s · ${remote.hz} Hz · ${remote.rtt ?? '—'} ms` : '';
+    const ban = $('trackBanner');
+    const stale = on && remote.enabled && t && performance.now() - remote.lastMsgT > 1500;
+    const msg = !on || !remote.enabled || !t ? '' : stale ? 'Sem dados do telemóvel — a aguardar ligação…'
+      : t.q === 'lost' ? 'Rastreamento perdido no telemóvel — aponte a câmara para o ambiente (luz e objectos) para recalibrar'
+      : t.q === 'low' ? 'Precisão reduzida — a câmara do telemóvel vê pouca textura' : '';
+    ban.textContent = msg; ban.classList.toggle('hidden', !msg || (state.mode !== 'walk' && state.mode !== 'tour'));
+  }, 250);
+  initRemote({
+    onHub(ok) {
+      $('pairBtn').disabled = !ok; $('remoteOn').disabled = !ok;
+      $('pairLanding').classList.toggle('hidden', !ok);
+      $('remoteHelp').classList.toggle('hidden', ok);
+      if (ok && params.has('comando') && !SHOT) openPair();
+    },
+    onSession(s) { showSession(s); },
+    onPeer(on) {
+      if (on) {
+        modal.classList.add('hidden');
+        if (state.mode !== 'walk') setMode('walk');
+        toast('Telemóvel ligado — caminhe para explorar a casa');
+      } else toast('Telemóvel desligado');
+    },
+  });
+}
 
 // ---------------- Visita guiada ----------------
 const P = (x, y, o = {}) => ({ p: [x, y], ...o });
@@ -520,6 +605,7 @@ addEventListener('mousemove', (e) => {
 document.addEventListener('pointerlockchange', () => { if (state.mode === 'walk') showHelp(); });
 function look(dx, dy, k) {
   if (state.mode === 'tour') setMode('walk');
+  if (remoteActive()) { remote.baseYaw -= dx * k; return; }
   if (gyro.on) { gyro.offset -= dx * k; return; }
   player.yaw -= dx * k;
   player.pitch = THREE.MathUtils.clamp(player.pitch - dy * k, -1.35, 1.35);
@@ -598,7 +684,7 @@ function tick() {
   if (fp) {
     roomT += dt;
     if (state.flashT > 0) state.flashT -= dt;
-    else if (roomT > 0.3) { roomT = 0; const n = currentRoom(player.pos); if (n !== state.lastRoom) { state.lastRoom = n; $('roomTag').innerHTML = `<b>${n}</b>`; } }
+    else if (roomT > 0.3) { roomT = 0; const n = currentRoom(player.pos); if (n !== state.lastRoom) { state.lastRoom = n; $('roomTag').innerHTML = `<b>${n}</b>`; sendToPhone(['room', n]); } }
   }
   drawMap(dt);
   renderer.render(scene, activeCam());
@@ -606,6 +692,7 @@ function tick() {
 
 // ---------------- Arranque ----------------
 buildUI();
+buildRemoteUI();
 drawMapBase();
 setHour(parseFloat(params.get('hora') || 15));
 updateEnv();
@@ -620,5 +707,5 @@ if (SHOT) {
 renderer.setAnimationLoop(tick);
 ldp.style.width = '100%';
 setTimeout(() => { $('loader').classList.add('out'); setTimeout(() => $('loader').remove(), 700); }, 300);
-window.app = { THREE, scene, renderer, state, setMode, setHour, goRoom, ROOMS, player, house, orbitCam, controls, collides, tour,
+window.app = { THREE, scene, renderer, state, remote, setMode, setHour, goRoom, ROOMS, player, house, orbitCam, controls, collides, tour,
   simulate(sec) { for (let t = 0; t < sec; t += 0.05) { if (state.mode === 'tour') updateTour(0.05); else updatePlayer(0.05); } renderer.render(scene, activeCam()); return { mode: state.mode, i: tour.i, x: +(player.pos.x + 6).toFixed(2), y: +(player.pos.z + 7).toFixed(2), room: currentRoom(player.pos) }; } };

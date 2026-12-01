@@ -1,24 +1,30 @@
 {
-    "name": "casa-3d",
-    "version": "1.0.0",
-    "description": "Visita virtual 3D interactiva de uma residência contemporânea (Three.js)",
-    "main": "index.js",
-    "scripts": {
-        "build": "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=app.js",
-        "serve": "node serve.mjs 5181",
-        "qr": "node qr.mjs"
-    },
-    "keywords": [],
-    "author": "",
-    "license": "ISC",
-    "type": "commonjs",
-    "dependencies": {
-        "qrcode": "^1.5.4",
-        "three": "^0.187.0"
-    },
-    "devDependencies": {
-        "esbuild": "^0.28.2",
-        "jsqr": "^1.4.0",
-        "pngjs": "^7.0.0"
-    }
+    "name":  "casa-3d",
+    "version":  "1.0.0",
+    "description":  "Visita virtual 3D interactiva de uma residÃƒÂªncia contemporÃƒÂ¢nea (Three.js)",
+    "main":  "index.js",
+    "scripts":  {
+                    "build":  "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=app.js \u0026\u0026 esbuild src/controller.js --bundle --minify --format=esm --target=es2020 --outfile=comando.js",
+                    "serve":  "node serve.mjs 5181",
+                    "qr":  "node qr.mjs",
+                    "comando":  "node hub/server.mjs --open",
+                    "test":  "node test/motion.test.mjs \u0026\u0026 node test/e2e.test.mjs"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "type":  "module",
+    "dependencies":  {
+                         "qrcode":  "^1.5.4",
+                         "selfsigned":  "^5.5.0",
+                         "three":  "^0.187.0",
+                         "ws":  "^8.23.1"
+                     },
+    "devDependencies":  {
+                            "esbuild":  "^0.28.2",
+                            "jsqr":  "^1.4.0",
+                            "pngjs":  "^7.0.0"
+                        }
 }

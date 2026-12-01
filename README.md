@@ -33,3 +33,22 @@ npm run qr      # gera qr/ (PNG e SVG) a partir do endereço publicado
 Código: `src/house.js` (arquitectura, mobiliário e exterior), `src/materials.js` (texturas procedimentais), `src/main.js` (interface, câmaras, controlos).
 
 Visualização de conceito: a construção requer projecto licenciado por arquitecto/engenheiro.
+
+## Comando por movimento (telemóvel → PC)
+O telemóvel funciona como dispositivo de rastreamento: caminha fisicamente e a personagem acompanha no monitor do PC.
+
+1. No PC, dê duplo clique em **`Iniciar-Comando.cmd`** (ou `npm run comando`). Abre a casa em `http://localhost:8090` com um QR Code.
+2. Digitalize o QR com o telemóvel e toque em **Autorizar e começar** (câmara + sensores). Não é preciso tocar mais.
+3. Segure o telemóvel à frente do peito, câmara traseira para a frente, e caminhe.
+
+| Telemóvel | Tecnologia | O que é medido |
+|---|---|---|
+| Android com ARCore (Chrome) | WebXR `immersive-ar` — odometria visual-inercial do ARCore | Posição X/Y/Z real em metros + rotação (6DoF) |
+| iPhone / sem WebXR | Fluxo óptico da câmara com a rotação do giroscópio subtraída + pedómetro | Direcção de cada passo (frente/trás/esquerda/direita) + rotação; distância por passo ≈ 0,65 m (precisão reduzida, sinalizada) |
+
+- Comunicação: WebSocket. O hub (`hub/server.mjs`) abre um túnel HTTPS gratuito da Cloudflare (`cloudflared`) para o telemóvel ter certificado válido; sem Internet usa a rede local (`https://IP:8443`, aceitar o aviso de certificado).
+- Segurança: código de 6 dígitos de uso único (expira em 10 min) + token de sessão para reconexão automática; o ecrã e o código só são acessíveis no próprio PC; bloqueio após 5 tentativas erradas.
+- O PC aplica só deslocamentos detectados (rotação ≠ deslocamento), com filtro One Euro, estabilização e colisões com paredes e mobiliário. Se o rastreamento se perde, a personagem pára e aparece o aviso para recalibrar.
+- Teclado e rato continuam activos ao mesmo tempo (interruptor "Controlo pelo telemóvel" no painel).
+
+Testes: `npm test` (sensores/filtros/fluxo óptico + hub: emparelhamento, segurança, latência, rede instável, reconexão).
