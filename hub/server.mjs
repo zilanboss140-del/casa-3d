@@ -18,6 +18,13 @@ const ROOT = path.resolve(HERE, '..');
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const HTTP_PORT = Number(arg('http', 8090));
 const HTTPS_PORT = Number(arg('https', 8443));
+// Chave permanente do QR fixo (guardada só neste PC, fora do repositório)
+fs.mkdirSync(path.join(HERE, '.cert'), { recursive: true });
+const KEY_F = path.join(HERE, '.cert', 'pair.key');
+if (!fs.existsSync(KEY_F)) fs.writeFileSync(KEY_F, crypto.randomBytes(18).toString('base64url'));
+const PAIR_KEY = fs.readFileSync(KEY_F, 'utf8').trim();
+const PAGES = 'https://zilanboss140-del.github.io/casa-3d/ligar.html';
+const REPO = 'zilanboss140-del/casa-3d';
 const CODE_TTL = 10 * 60 * 1000;
 
 // ---------- IP da rede local ----------
@@ -82,6 +89,7 @@ function sessionInfo() {
     url: tunnelUrl ? `https://${tunnelUrl}/comando.html${hash}` : ip ? `https://${ip}:${HTTPS_PORT}/comando.html${hash}` : null,
     lanUrl: ip ? `https://${ip}:${HTTPS_PORT}/comando.html${hash}` : null,
     tunnel: !!tunnelUrl,
+    permanentUrl: `${PAGES}#k=${PAIR_KEY}`,
     lan: LAN, httpsPort: HTTPS_PORT, controller: !!controller,
   };
 }
@@ -92,7 +100,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; ch
 function handle(req, res, secure) {
   const url = new URL(req.url, 'http://x');
   const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(body); };
-  if (url.pathname === '/api/hub') return send(200, JSON.stringify({ hub: true, secure }));
+  if (url.pathname === '/api/hub') { res.setHeader('Access-Control-Allow-Origin', '*'); return send(200, JSON.stringify({ hub: true, secure })); }
   if (url.pathname === '/api/session') {
     if (!isLocal(req)) return send(403, '{}');
     if (url.searchParams.has('new') || Date.now() > session.codeExp) newCode();
@@ -136,11 +144,14 @@ function onConnection(ws, req) {
   }
 
   if (role === 'controller') {
-    const sid = url.searchParams.get('sid'), code = url.searchParams.get('code'), token = url.searchParams.get('token');
+    const sid = url.searchParams.get('sid'), code = url.searchParams.get('code'), token = url.searchParams.get('token'), key = url.searchParams.get('key');
     const f = failures.get(ip);
     if (f && f.until > Date.now()) { ws.close(4029, 'Demasiadas tentativas'); return; }
     let ok = false, newToken = null;
-    if (sid === session.id && token && session.tokens.has(token)) ok = true;
+    if (token && session.tokens.has(token)) ok = true;
+    else if (key && PAIR_KEY && key.length === PAIR_KEY.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(PAIR_KEY))) {
+      ok = true; newToken = crypto.randomBytes(18).toString('base64url'); session.tokens.add(newToken); // QR permanente
+    }
     else if (sid === session.id && code && code === session.code && Date.now() < session.codeExp) {
       ok = true; newToken = crypto.randomBytes(18).toString('base64url');
       session.tokens.add(newToken);
@@ -226,7 +237,7 @@ function startTunnel(attempt = 0) {
   const cf = spawn(findCloudflared(), ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${HTTP_PORT}`], { windowsHide: true });
   const onData = (d) => {
     const m = d.toString().match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-    if (m && tunnelUrl !== m[1]) { tunnelUrl = m[1]; log(`Túnel HTTPS activo: https://${tunnelUrl}/comando.html`); broadcastDisplays(['session', sessionInfo()]); }
+    if (m && tunnelUrl !== m[1]) { tunnelUrl = m[1]; log(`Túnel HTTPS activo: https://${tunnelUrl}/comando.html`); broadcastDisplays(['session', sessionInfo()]); publishAddress(); }
   };
   cf.stdout.on('data', onData); cf.stderr.on('data', onData);
   cf.on('error', () => log('cloudflared não encontrado — a usar só a rede local (aceite o aviso de certificado no telemóvel).'));
@@ -238,3 +249,30 @@ function startTunnel(attempt = 0) {
 }
 startTunnel();
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));
+// ---------- Endereço actual publicado para o QR permanente ----------
+// O QR fixo abre ligar.html (GitHub Pages), que lê este ficheiro no ramo "hub" e redirecciona para o túnel actual.
+// Só o endereço é público; a chave de emparelhamento está apenas no QR.
+function gh(args, input) {
+  return new Promise((res) => {
+    const p = spawn('gh', args, { windowsHide: true });
+    let out = '', err = '';
+    p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (err += d));
+    p.on('error', () => res({ code: -1, out, err: 'gh não encontrado' }));
+    p.on('close', (code) => res({ code, out: out.trim(), err }));
+    if (input) { p.stdin.write(input); } p.stdin.end();
+  });
+}
+async function publishAddress() {
+  if (process.argv.includes('--no-publish') || !tunnelUrl) return;
+  const body = JSON.stringify({ url: `https://${tunnelUrl}`, t: Date.now() });
+  let r = await gh(['api', `repos/${REPO}/git/ref/heads/hub`]);
+  if (r.code !== 0) {
+    const main = await gh(['api', `repos/${REPO}/git/ref/heads/main`, '--jq', '.object.sha']);
+    r = await gh(['api', '-X', 'POST', `repos/${REPO}/git/refs`, '-f', 'ref=refs/heads/hub', '-f', `sha=${main.out}`]);
+  }
+  const cur = await gh(['api', `repos/${REPO}/contents/ligacao.json?ref=hub`, '--jq', '.sha']);
+  const args = ['api', '-X', 'PUT', `repos/${REPO}/contents/ligacao.json`, '-f', 'message=Endereço actual do comando', '-f', `content=${Buffer.from(body).toString('base64')}`, '-f', 'branch=hub'];
+  if (cur.code === 0 && /^[0-9a-f]{40}$/.test(cur.out)) args.push('-f', `sha=${cur.out}`);
+  const put = await gh(args);
+  log(put.code === 0 ? 'QR permanente pronto (endereço actual publicado)' : 'Aviso: não foi possível publicar o endereço para o QR permanente — ' + put.err.split('\n')[0]);
+}

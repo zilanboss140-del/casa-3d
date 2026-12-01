@@ -355,9 +355,10 @@ function buildRemoteUI() {
   $('remoteOn').onchange = (e) => { remote.enabled = e.target.checked; remote.needAlign = true; remote.pending = [0, 0]; };
   let lastUrl = '';
   function showSession(s) {
-    if (s.url && s.url !== lastUrl) { lastUrl = s.url; drawQR($('pairQR'), s.url); }
+    const qurl = s.permanentUrl || s.url;
+    if (qurl && qurl !== lastUrl) { lastUrl = qurl; drawQR($('pairQR'), qurl); }
     $('pairCode').textContent = s.code ? s.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '—';
-    $('pairUrl').textContent = s.url || 'Sem rede — ligue o PC ao Wi-Fi';
+    $('pairUrl').textContent = s.permanentUrl ? 'QR permanente — pode imprimir; serve sempre' : (s.url || 'Sem rede — ligue o PC ao Wi-Fi');
     $('pairNet').textContent = s.tunnel ? 'Ligação segura HTTPS (túnel) — funciona em Android e iPhone' : 'Rede local (aceite o aviso de certificado no telemóvel)';
     state.codeExp = s.exp;
   }

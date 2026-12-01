@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1113">
+<meta name="robots" content="noindex">
+<title>A ligar ao PC — Casa 3D</title>
+<style>
+html,body{margin:0;height:100%;background:#0f1113;color:#ecebe8;font:16px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+.c{min-height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:28px;text-align:center}
+.sp{width:46px;height:46px;border-radius:50%;border:3px solid #2b2e31;border-top-color:#c9a46a;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}
+h1{font-weight:300;font-size:24px;margin:0}
+p{color:#a6a39d;margin:0;max-width:340px;font-size:14.5px}
+b{color:#e2c48f}
+</style>
+</head>
+<body>
+<div class="c">
+  <div class="sp"></div>
+  <h1 id="t">A procurar o seu PC…</h1>
+  <p id="m">Um momento.</p>
+</div>
+<script>
+// QR permanente → descobre o endereço actual do PC (muda a cada arranque) e entra no comando automaticamente.
+const k = new URLSearchParams(location.hash.slice(1)).get('k');
+const API = 'https://api.github.com/repos/zilanboss140-del/casa-3d/contents/ligacao.json?ref=hub';
+const t = document.getElementById('t'), m = document.getElementById('m');
+let tries = 0;
+async function find() {
+  tries++;
+  try {
+    const r = await fetch(API + '&n=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+    if (!r.ok) throw new Error('sem endereço');
+    const { url } = await r.json();
+    const ok = await fetch(url + '/api/hub', { cache: 'no-store' }).then((x) => x.ok).catch(() => false);
+    if (ok) { t.textContent = 'PC encontrado'; m.textContent = 'A abrir o comando…'; location.replace(url + '/comando.html#key=' + encodeURIComponent(k)); return; }
+  } catch (e) { /* tentar de novo */ }
+  t.textContent = 'À espera do PC…';
+  m.innerHTML = 'No computador, abra <b>Casa 3D – Comando</b> (ambiente de trabalho). Esta página liga-se sozinha assim que o PC estiver pronto.';
+  setTimeout(find, tries < 10 ? 3000 : 6000);
+}
+if (!k) { t.textContent = 'QR incompleto'; m.textContent = 'Use o QR Code do comando gerado no seu PC.'; document.querySelector('.sp').remove(); }
+else find();
+</script>
+</body>
+</html>

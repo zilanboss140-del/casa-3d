@@ -9,30 +9,36 @@ const $ = (id) => document.getElementById(id);
 const hash = new URLSearchParams(location.hash.slice(1));
 const sid = hash.get('sid');
 let code = hash.get('code');
-const TK = 'casa3d-token-' + sid;
+const key = hash.get('key');                // QR permanente
+const TK = 'casa3d-token-' + location.host;
+const FIXED = 'https://zilanboss140-del.github.io/casa-3d/ligar.html';
+let downSince = 0;
+// sem ligação há muito tempo (PC reiniciado → endereço novo): voltar à página fixa, que encontra o PC sozinha
+setInterval(() => { if (key && !linked && downSince && Date.now() - downSince > 9000) location.replace(FIXED + '#k=' + encodeURIComponent(key)); }, 1000);
 
 // ---------------- Ligação ao PC (WebSocket, reconexão automática) ----------------
 let ws = null, linked = false, backoff = 400, seq = 0, rtt = null, stopped = false;
 function setStatus(kind, txt) { $('dot').className = 'dot ' + kind; $('status').textContent = txt; }
 function connect() {
   if (stopped) return;
-  if (!sid) { setStatus('bad', 'Abra esta página pelo QR Code do PC'); return; }
+  if (!sid && !key) { setStatus('bad', 'Abra esta página pelo QR Code do PC'); return; }
   const token = localStorage.getItem(TK);
-  const q = new URLSearchParams({ role: 'controller', sid });
-  if (token) q.set('token', token); else if (code) q.set('code', code);
+  const q = new URLSearchParams({ role: 'controller', sid: sid || '' });
+  if (token) q.set('token', token); else if (key) q.set('key', key); else if (code) q.set('code', code);
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?${q}`);
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m[0] === 'paired') {
-      localStorage.setItem(TK, m[1].token); linked = true; backoff = 400; code = null;
-      history.replaceState(null, '', location.pathname + '#sid=' + sid);
+      localStorage.setItem(TK, m[1].token); linked = true; backoff = 400; code = null; downSince = 0;
+      if (!key) history.replaceState(null, '', location.pathname + '#sid=' + m[1].sid);
       setStatus('ok', 'Ligado ao PC'); track.cal++; // o PC realinha a personagem
     } else if (m[0] === 'pong') rtt = performance.now() - m[1];
     else if (m[0] === 'room') $('room').textContent = m[1];
     else if (m[0] === 'bump') navigator.vibrate?.(35);
   };
   ws.onclose = (e) => {
-    linked = false;
+    linked = false; downSince ||= Date.now();
+    if (key && (e.code === 4001 || e.code === 4004)) { localStorage.removeItem(TK); if (token) { setTimeout(connect, 200); return; } }
     if (e.code === 4001 || e.code === 4004 || e.code === 4029) {
       localStorage.removeItem(TK);
       if (code && e.code === 4001 && token) { setTimeout(connect, 200); return; }
@@ -203,7 +209,8 @@ async function startVIO(perms) {
 // ---------------- Arranque ----------------
 let xrOK = false;
 (async () => { try { xrOK = !!(navigator.xr && await navigator.xr.isSessionSupported('immersive-ar')); } catch { xrOK = false; } })();
-$('bStart').onclick = () => {
+function begin() {
+  if (started) return; started = true;
   $('startMsg').textContent = '';
   // pedidos de permissão dentro do gesto do utilizador (obrigatório no iPhone)
   const perms = Promise.all([
@@ -212,8 +219,17 @@ $('bStart').onclick = () => {
   ]).then((r) => { if (r.some((x) => x !== 'granted')) throw new Error('Permissão dos sensores recusada'); });
   const run = xrOK ? startXR().catch((e) => { console.warn('WebXR falhou, a usar visual-inercial', e); return startVIO(perms); }) : startVIO(perms);
   run.then(() => $('start').classList.add('hidden'))
-    .catch((e) => { $('startMsg').textContent = 'Não foi possível iniciar: ' + e.message; });
-};
+    .catch((e) => { started = false; $('startMsg').textContent = 'Não foi possível iniciar: ' + e.message + ' — toque para tentar de novo'; });
+}
+let started = false;
+// Um toque em qualquer sítio (o navegador exige um gesto para câmara/sensores/AR)
+$('start').addEventListener('click', begin);
+// Sem necessidade de gesto (Android sem WebXR AR): arranca sozinho
+(async () => {
+  await new Promise((r) => setTimeout(r, 400));
+  const needsGesture = xrOK || (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function');
+  if (!needsGesture) begin();
+})();
 connect();
 if (!window.isSecureContext) $('startMsg').textContent = 'Esta página precisa de HTTPS para aceder aos sensores.';
 window.__track = track;
