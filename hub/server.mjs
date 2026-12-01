@@ -148,7 +148,7 @@ function onConnection(ws, req) {
     const f = failures.get(ip);
     if (f && f.until > Date.now()) { ws.close(4029, 'Demasiadas tentativas'); return; }
     let ok = false, newToken = null;
-    if (token && session.tokens.has(token)) ok = true;
+    if (token && session.tokens.has(token) && (!sid || sid === session.id)) ok = true;
     else if (key && PAIR_KEY && key.length === PAIR_KEY.length && crypto.timingSafeEqual(Buffer.from(key), Buffer.from(PAIR_KEY))) {
       ok = true; newToken = crypto.randomBytes(18).toString('base64url'); session.tokens.add(newToken); // QR permanente
     }
