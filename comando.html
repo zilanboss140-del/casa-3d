@@ -5,60 +5,67 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0f1113">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Rastreamento — Casa 3D</title>
+<title>Casa 3D — Telemóvel</title>
 <style>
-:root{--txt:#f2f1ee;--mut:#b5b1aa;--gold:#c9a46a;--ok:#5fbf7a;--bad:#e0705f;--warn:#e3b04f}
+:root{--txt:#f2f1ee;--mut:#c9c5be;--gold:#c9a46a;--ok:#5fbf7a;--bad:#e0705f;--warn:#e3b04f}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;height:100%;background:#0f1113;color:var(--txt);font:15px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;user-select:none;-webkit-user-select:none;overflow:hidden;touch-action:none}
-#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55}
-#ov{position:fixed;inset:0;display:flex;flex-direction:column;justify-content:space-between;padding:max(16px,env(safe-area-inset-top)) 16px max(18px,env(safe-area-inset-bottom));pointer-events:none}
-.box{background:rgba(12,13,14,.72);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:12px 14px}
-.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.pill{display:flex;align-items:center;gap:7px;font-size:13px}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--bad);flex:none}
-.dot.ok{background:var(--ok);box-shadow:0 0 10px var(--ok)}.dot.wait{background:var(--warn)}
-#mode{font-size:12px;color:var(--gold);letter-spacing:.5px;text-transform:uppercase}
-.mid{display:flex;justify-content:center}
-#alert{max-width:340px;text-align:center;font-size:16px;font-weight:600;border-color:rgba(227,176,79,.5)}
-.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;font:12.5px/1.5 ui-monospace,Consolas,monospace;color:var(--mut)}
-.grid b{display:block;color:var(--txt);font-size:15px;font-weight:500}
-#trail{width:100%;height:110px;margin-top:8px;border-radius:10px;background:rgba(255,255,255,.04)}
-.room{margin-top:6px;font-size:13px;color:var(--mut)}.room b{color:var(--gold)}
-#start{position:fixed;inset:0;background:#0f1113;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;z-index:5}
+#ov{position:fixed;inset:0}
+#view{position:absolute;inset:0}
+#view canvas{display:block;width:100%;height:100%}
+#view.off{visibility:hidden}
+#cam{position:absolute;right:12px;bottom:max(54px,calc(env(safe-area-inset-bottom) + 46px));width:84px;height:112px;object-fit:cover;border-radius:12px;border:1.5px solid rgba(255,255,255,.5);box-shadow:0 4px 18px rgba(0,0,0,.4);z-index:3}
+#cam.full{inset:0;width:100%;height:100%;border-radius:0;border:0;z-index:1}
+.hud{position:absolute;left:0;right:0;display:flex;justify-content:center;pointer-events:none;z-index:4;padding:0 12px}
+.top{top:max(10px,env(safe-area-inset-top));justify-content:space-between;align-items:center;gap:8px}
+.pill{display:flex;align-items:center;gap:7px;padding:7px 12px;border-radius:999px;background:rgba(12,13,14,.66);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);font-size:12.5px;border:1px solid rgba(255,255,255,.1)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);flex:none}
+.dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}.dot.wait{background:var(--warn)}
+#mode{color:var(--gold);font-size:11px;letter-spacing:.6px;text-transform:uppercase}
+#roomTag{position:absolute;top:max(56px,calc(env(safe-area-inset-top) + 48px));left:50%;transform:translateX(-50%);z-index:4;pointer-events:none}
+#roomTag .pill{font-size:14px;color:var(--gold);font-weight:600}
+.mid{top:40%}
+#alert{max-width:330px;text-align:center;font-size:15px;font-weight:600;padding:12px 16px;border-radius:14px;background:rgba(40,28,8,.86);border:1px solid rgba(227,176,79,.6);color:#ffe2a6}
+.bot{bottom:max(10px,env(safe-area-inset-bottom))}
+#info{font:12px ui-monospace,Consolas,monospace;color:var(--mut)}
+#info b{color:var(--txt);font-weight:500}
+#step{position:absolute;left:50%;bottom:max(52px,calc(env(safe-area-inset-bottom) + 44px));transform:translateX(-50%);z-index:4;width:12px;height:12px;border-radius:50%;background:var(--gold);opacity:0;transition:opacity .25s}
+#step.on{opacity:1;transition:none}
+#swap{position:absolute;right:12px;bottom:max(172px,calc(env(safe-area-inset-bottom) + 164px));z-index:5;padding:7px 10px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:rgba(12,13,14,.6);color:#fff;font:600 11.5px "Segoe UI",system-ui,sans-serif;pointer-events:auto}
+#start{position:fixed;inset:0;background:#0f1113;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:28px;text-align:center;z-index:10;cursor:pointer}
 #start h1{font-weight:300;margin:0;font-size:26px}
-#start p{color:var(--mut);margin:0;max-width:340px;font-size:14px}
-#start ul{color:var(--mut);text-align:left;font-size:13.5px;max-width:330px;padding-left:20px;margin:0}
+#start p{color:#a6a39d;margin:0;max-width:340px;font-size:14px}
+#start ul{color:#a6a39d;text-align:left;font-size:13.5px;max-width:330px;padding-left:20px;margin:0}
 #bStart{width:min(320px,90%);padding:17px;border-radius:999px;border:0;background:var(--gold);color:#17130c;font:600 15px "Segoe UI",system-ui,sans-serif;letter-spacing:1.5px}
+#loading{position:fixed;inset:0;z-index:9;display:flex;align-items:center;justify-content:center;background:#0f1113;color:#a6a39d;font-size:14px}
 .hidden{display:none!important}
 </style>
 </head>
 <body>
-<video id="cam" playsinline muted class="hidden"></video>
 <div id="ov">
-  <div class="box top">
+  <div id="view"></div>
+  <video id="cam" playsinline muted class="hidden"></video>
+  <div class="hud top">
     <div class="pill"><span class="dot" id="dot"></span><span id="status">A ligar ao PC…</span></div>
-    <div id="mode">—</div>
+    <div class="pill" id="mode">—</div>
   </div>
-  <div class="mid"><div class="box hidden" id="alert"></div></div>
-  <div class="box">
-    <div class="grid">
-      <div>X<b id="vX">0.00</b></div><div>Z<b id="vZ">0.00</b></div><div>Altura<b id="vY">0.00</b></div>
-      <div>Rotação<b id="vYaw">0°</b></div><div>Olhar<b id="vPitch">0°</b></div><div>Velocidade<b id="vSpd">0.0</b></div>
-    </div>
-    <canvas id="trail" width="600" height="220"></canvas>
-    <div class="room">Na casa: <b id="room">—</b> · latência <b id="lat">—</b> · <span id="hz">0</span> Hz</div>
-  </div>
+  <div id="roomTag"><div class="pill" id="room">Hall de entrada</div></div>
+  <div class="hud mid"><div class="hidden" id="alert"></div></div>
+  <div id="step"></div>
+  <button id="swap" class="hidden">Ver câmara</button>
+  <div class="hud bot"><div class="pill" id="info">a preparar…</div></div>
 </div>
 
-<div id="start">
-  <h1>Rastreamento de movimento</h1>
-  <p>O telemóvel vai acompanhar os seus passos e a sua rotação e reproduzi-los na casa 3D do computador.</p>
+<div id="loading">A carregar a casa…</div>
+<div id="start" class="hidden">
+  <h1>Entrar na casa</h1>
+  <p>Vai ver a casa neste ecrã e no computador. Ande e vire-se: a personagem acompanha os seus movimentos reais.</p>
   <ul>
-    <li>Segure o telemóvel à frente do peito, de pé, com a câmara traseira a apontar em frente.</li>
-    <li>Esteja num local iluminado, com objectos à volta (a câmara precisa de textura).</li>
-    <li>Toque uma vez em qualquer sítio e aceite câmara e sensores. Depois não precisa de tocar mais.</li>
+    <li>Segure o telemóvel à sua frente, como se filmasse.</li>
+    <li>Num sítio com luz e espaço livre para andar.</li>
+    <li>Toque uma vez e aceite a câmara e os sensores. Depois não precisa de tocar mais.</li>
   </ul>
-  <button id="bStart">TOCAR PARA COMEÇAR</button>
+  <button id="bStart">TOCAR PARA ENTRAR</button>
   <p id="startMsg"></p>
 </div>
 <canvas id="xrgl" class="hidden"></canvas>

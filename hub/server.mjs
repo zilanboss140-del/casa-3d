@@ -138,8 +138,9 @@ function onConnection(ws, req) {
     displays.add(ws);
     sendTo(ws, ['session', sessionInfo()]);
     sendTo(ws, ['peer', !!controller]);
+    sendTo(controller, ['displays', displays.size]);
     ws.on('message', (data) => { if (controller) sendTo(controller, data.toString()); });
-    ws.on('close', () => displays.delete(ws));
+    ws.on('close', () => { displays.delete(ws); sendTo(controller, ['displays', displays.size]); });
     return;
   }
 
@@ -168,13 +169,20 @@ function onConnection(ws, req) {
     controller = ws;
     ws.token = token || newToken;
     sendTo(ws, ['paired', { token: ws.token, sid: session.id }]);
+    sendTo(ws, ['displays', displays.size]);
     broadcastDisplays(['peer', true]);
-    log(`Telemóvel ligado (${ip})`);
+    log(`Telemóvel ligado (${ip}) · ecrãs abertos no PC: ${displays.size}`);
+    // ninguém a ver a casa no PC? abrir o navegador automaticamente
+    if (!displays.size && !process.argv.includes('--no-auto-open') && Date.now() - lastAutoOpen > 20000) {
+      lastAutoOpen = Date.now(); log('A abrir a casa no navegador do PC…');
+      exec(`start "" "http://localhost:${HTTP_PORT}/"`);
+    }
     ws.isAlive = true;
     ws.on('pong', () => (ws.isAlive = true));
     ws.on('message', (data) => {
       const s = data.toString();
       if (s.startsWith('["bye"')) { session.tokens.delete(ws.token); }
+      if (s.startsWith('["stat"')) { try { logStat(JSON.parse(s)[1]); } catch { /* */ } }
       broadcastDisplays(s);
     });
     ws.on('close', () => {
@@ -191,7 +199,18 @@ setInterval(() => {
   controller.isAlive = false; controller.ping();
 }, 4000);
 
-const log = (m) => console.log(`[${new Date().toLocaleTimeString('pt-PT')}] ${m}`);
+// registo em consola e em ficheiro (hub/logs) — permite diagnosticar depois o que aconteceu
+const LOG_DIR = path.join(HERE, 'logs'); fs.mkdirSync(LOG_DIR, { recursive: true });
+const log = (m) => {
+  const line = `[${new Date().toLocaleString('pt-PT')}] ${m}`;
+  console.log(line);
+  try { fs.appendFileSync(path.join(LOG_DIR, `hub-${new Date().toISOString().slice(0, 10)}.log`), line + '\n'); } catch { /* */ }
+};
+let lastAutoOpen = 0, lastStatLog = 0;
+function logStat(s) {
+  if (Date.now() - lastStatLog < 10000) return; lastStatLog = Date.now();
+  log(`Estado do telemóvel: modo=${s.m} sensores=${s.sensorHz}Hz envio=${s.hz}Hz passos=${s.steps} últimaDir=${s.dir || '-'} qualidade=${s.q} fluxo=${s.flow} pos=(${s.x},${s.z}) rot=${s.yaw}° canaisDirectos=${s.dc} rtt=${s.rtt}ms ecrãs=${displays.size} · ${s.ua}`);
+}
 
 // ---------- Arranque ----------
 LAN = lanIPs();
@@ -203,6 +222,15 @@ for (const srv of [httpSrv, httpsSrv]) {
   const wss = new WebSocketServer({ server: srv, path: '/ws', perMessageDeflate: false, maxPayload: 4096 });
   wss.on('connection', onConnection);
 }
+// já há um hub a correr (ex.: arrancou com o Windows)? não duplicar
+for (const srv of [httpSrv, httpsSrv]) srv.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') {
+    if (globalThis.__dup) return; globalThis.__dup = true;
+    console.log('O Comando Casa 3D já está a correr.');
+    if (process.argv.includes('--open')) exec(`start "" "http://localhost:${HTTP_PORT}/?comando=1"`);
+    setTimeout(() => process.exit(0), 300);
+  } else throw e;
+});
 httpSrv.listen(HTTP_PORT, '127.0.0.1');
 httpsSrv.listen(HTTPS_PORT, '0.0.0.0', () => {
   console.log('\n  Casa 3D — Comando por Smartphone');
@@ -243,11 +271,13 @@ function startTunnel(attempt = 0) {
   cf.on('error', () => log('cloudflared não encontrado — a usar só a rede local (aceite o aviso de certificado no telemóvel).'));
   cf.on('exit', () => {
     tunnelUrl = null; broadcastDisplays(['session', sessionInfo()]);
-    if (attempt < 20) setTimeout(() => startTunnel(attempt + 1), 3000);
+    setTimeout(() => startTunnel(attempt + 1), Math.min(60000, 3000 * (attempt + 1))); // tentar sempre (Internet pode voltar)
   });
   process.on('exit', () => cf.kill());
 }
-startTunnel();
+// limpar túneis órfãos de execuções anteriores antes de abrir um novo
+// (só depois de este processo ter ficado com a porta — se já houver outro hub, este sai sem tocar em nada)
+httpSrv.once('listening', () => exec(`powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(HERE, 'limpar.ps1')}" -Port ${HTTP_PORT}`, { windowsHide: true }, () => startTunnel()));
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));
 // ---------- Endereço actual publicado para o QR permanente ----------
 // O QR fixo abre ligar.html (GitHub Pages), que lê este ficheiro no ramo "hub" e redirecciona para o túnel actual.
@@ -274,5 +304,6 @@ async function publishAddress() {
   const args = ['api', '-X', 'PUT', `repos/${REPO}/contents/ligacao.json`, '-f', 'message=Endereço actual do comando', '-f', `content=${Buffer.from(body).toString('base64')}`, '-f', 'branch=hub'];
   if (cur.code === 0 && /^[0-9a-f]{40}$/.test(cur.out)) args.push('-f', `sha=${cur.out}`);
   const put = await gh(args);
-  log(put.code === 0 ? 'QR permanente pronto (endereço actual publicado)' : 'Aviso: não foi possível publicar o endereço para o QR permanente — ' + put.err.split('\n')[0]);
+  log(put.code === 0 ? 'QR permanente pronto (endereço actual publicado)' : 'Aviso: não foi possível publicar o endereço para o QR permanente — ' + put.err.split('\n')[0] + ' (nova tentativa em 30 s)');
+  if (put.code !== 0) setTimeout(publishAddress, 30000);
 }

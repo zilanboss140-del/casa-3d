@@ -21,15 +21,17 @@ export function sendToPhone(msg) {
   sendWS(msg);
 }
 
-function onSample(s) {
+function onSample(s, via) {
   const now = performance.now();
   remote.lastMsgT = now; remote.count++;
   if (s.l != null) remote.rtt = s.l;
-  if (s.p) remote.path = s.p;
   if (s.c !== remote.cal) {               // nova calibração no telemóvel → realinhar sem saltos
     remote.cal = s.c; remote.needAlign = true; remote.alignYaw = s.cy ?? s.yaw; remote.last = { x: s.x, z: s.z }; remote.pending = [0, 0]; remote.prevTs = null;
   } else if (s.s <= remote.seq) return;   // amostra atrasada/duplicada (canal directo não garante ordem)
   remote.seq = s.s;
+  if (via === 'dc') remote.lastDC = now;
+  remote.direct = now - (remote.lastDC || 0) < 1500;
+  remote.path = remote.direct ? 'p2p' : 'net';
   // velocidade angular (para prever a rotação e compensar a latência)
   if (remote.prevTs != null && s.ts > remote.prevTs && remote.target) {
     const dt = (s.ts - remote.prevTs) / 1000;
@@ -50,7 +52,8 @@ function onSample(s) {
 setInterval(() => { remote.hz = remote.count; remote.count = 0; }, 1000);
 
 function handle(m, via) {
-  if (m[0] === 't') onSample(m[1]);
+  if (m[0] === 't') onSample(m[1], via);
+  else if (m[0] === 'stat') remote.stat = { ...m[1], at: performance.now() };
   else if (m[0] === 'ping') { const r = ['pong', m[1]]; if (via === 'dc' && dcOpen) dc.send(JSON.stringify(r)); else sendWS(r); }
 }
 
@@ -65,7 +68,7 @@ async function onRTC(d) {
     pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }] });
     pc.ondatachannel = (e) => {
       dc = e.channel;
-      dc.onopen = () => { dcOpen = true; remote.direct = true; };
+      dc.onopen = () => { dcOpen = true; };
       dc.onclose = () => { dcOpen = false; remote.direct = false; };
       dc.onmessage = (ev) => handle(JSON.parse(ev.data), 'dc');
     };
@@ -93,7 +96,7 @@ function connectDisplay(ui) {
   remote.ws = ws;
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m[0] === 't' || m[0] === 'ping') handle(m, 'ws');
+    if (m[0] === 't' || m[0] === 'ping' || m[0] === 'stat') handle(m, 'ws');
     else if (m[0] === 'rtc') onRTC(m[1]);
     else if (m[0] === 'session') { remote.info = m[1]; ui.onSession(m[1]); }
     else if (m[0] === 'peer') {

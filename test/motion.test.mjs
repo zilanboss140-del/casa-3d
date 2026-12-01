@@ -64,6 +64,24 @@ const deg = (r) => (r / D2R).toFixed(1) + '°';
   ok(c2 === 0, 'pedómetro: parado (só ruído) → 0 passos', String(c2));
 }
 
+// 7a: passos SUAVES (telemóvel nas mãos, andar devagar) e taxas de sensor diferentes
+{
+  const run = (amp, hz, f = 1.7, secs = 10, noise = 0.25) => { const s = new StepDetector(); let c = 0; const dt = 1000 / hz; for (let t = 0; t < secs * 1000; t += dt) if (s.update(9.81 + amp * Math.sin(2 * Math.PI * f * t / 1000) + (Math.random() - 0.5) * noise, t)) c++; return c; };
+  const soft = run(0.8, 60), soft100 = run(0.8, 100), slow = run(1.2, 60, 1.3);
+  ok(soft >= 15 && soft <= 18, 'passos suaves (±0,8 m/s²) detectados a 60 Hz', `${soft} de 17`);
+  ok(soft100 >= 15 && soft100 <= 18, 'passos suaves detectados a 100 Hz (iPhone/Android)', `${soft100} de 17`);
+  ok(slow >= 11 && slow <= 14, 'andar lento (1,3 passos/s) detectado', `${slow} de 13`);
+  const still = run(0, 60, 1.7, 20, 0.6);
+  ok(still === 0, 'telemóvel parado na mão (tremor ±0,3) → 0 passos', String(still));
+}
+// 7a2: postura "na mão": a direcção não muda ao inclinar o telemóvel de pé → deitado
+{
+  const { attitude, deviceAxes } = await import('../src/motion.js');
+  const hs = [90, 70, 45, 20, 5].map((b) => attitude(deviceAxes(30, b, 0), 'hand').heading);
+  const spread = Math.max(...hs) - Math.min(...hs);
+  ok(spread < 0.01, 'direcção estável com o telemóvel de pé, inclinado ou deitado', `variação ${(spread / D2R).toFixed(2)}°`);
+}
+
 // 7b: comprimento de passo adaptativo + andar contínuo
 {
   const walk = (amp) => { const s = new StepDetector(); for (let i = 0; i < 625; i++) s.update(9.81 + amp * Math.sin(2 * Math.PI * 1.8 * i * 16 / 1000), i * 16); return s.stepLength(); };
@@ -98,6 +116,10 @@ const deg = (r) => (r / D2R).toFixed(1) + '°';
   const yaw = 3 / est.f;
   r = est.estimate(base, img((x, y) => [x - 3, y]), { yaw, pitch: 0 });
   ok(stepDirection(acc(r)) === null, 'rotação medida pelo giroscópio NÃO é confundida com deslocamento', `tx=${r.tx.toFixed(2)}`);
+  // telemóvel a rodar de lado (rotação no plano da imagem) enquanto avança: continua a ver "em frente"
+  const ang = 0.04, cs = Math.cos(ang), sn = Math.sin(ang);
+  r = est.estimate(base, img((x, y) => [(cs * x + sn * y) / 1.07, (-sn * x + cs * y) / 1.07]));
+  ok(stepDirection(acc(r)) === 'fwd', 'avançar com o telemóvel a rodar de lado → continua EM FRENTE', `div=${r.div.toFixed(3)} curl=${r.curl.toFixed(3)}`);
   const flat = new Uint8Array(W * H).fill(120);
   r = est.estimate(flat, flat);
   ok(stepDirection(r) === null, 'parede lisa (sem textura) → direcção não inventada', `conf=${r.conf}`);

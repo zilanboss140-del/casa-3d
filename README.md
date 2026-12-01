@@ -35,7 +35,7 @@ Código: `src/house.js` (arquitectura, mobiliário e exterior), `src/materials.j
 Visualização de conceito: a construção requer projecto licenciado por arquitecto/engenheiro.
 
 ## Comando por movimento (telemóvel → PC)
-O telemóvel funciona como dispositivo de rastreamento: caminha fisicamente e a personagem acompanha no monitor do PC.
+O telemóvel funciona como dispositivo de rastreamento e **também mostra a casa em 3D** (janela mágica): caminha fisicamente e a personagem acompanha no telemóvel e no monitor do PC, sempre na mesma posição. O hub arranca com o Windows (escondido) e abre a casa no PC sozinho quando o telemóvel se liga. Sem PC, o QR oferece "Ver a casa só no telemóvel". Diagnóstico gravado em `hub/logs`. Parar: `Parar-Comando.cmd`.
 
 1. No PC, abra **Casa 3D - Comando** (atalho no ambiente de trabalho, ou `Iniciar-Comando.cmd`).
 2. Leia o **QR permanente** com o telemóvel (serve sempre, mesmo após reiniciar o PC: abre `ligar.html`, que encontra o endereço actual do PC sozinho). Toque uma vez no ecrã para autorizar câmara e sensores.

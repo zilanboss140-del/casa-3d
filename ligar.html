@@ -14,6 +14,8 @@ html,body{margin:0;height:100%;background:#0f1113;color:#ecebe8;font:16px/1.5 "S
 h1{font-weight:300;font-size:24px;margin:0}
 p{color:#a6a39d;margin:0;max-width:340px;font-size:14.5px}
 b{color:#e2c48f}
+button{margin-top:8px;padding:14px 22px;border-radius:999px;border:1px solid #c9a46a;background:transparent;color:#e2c48f;font:600 14px "Segoe UI",system-ui,sans-serif}
+.hidden{display:none}
 </style>
 </head>
 <body>
@@ -21,26 +23,37 @@ b{color:#e2c48f}
   <div class="sp"></div>
   <h1 id="t">A procurar o seu PC…</h1>
   <p id="m">Um momento.</p>
+  <button id="solo" class="hidden">Ver a casa só no telemóvel</button>
 </div>
 <script>
-// QR permanente → descobre o endereço actual do PC (muda a cada arranque) e entra no comando automaticamente.
+// QR permanente → descobre o endereço actual do PC (muda a cada arranque) e entra automaticamente.
 const k = new URLSearchParams(location.hash.slice(1)).get('k');
 const API = 'https://api.github.com/repos/zilanboss140-del/casa-3d/contents/ligacao.json?ref=hub';
-const t = document.getElementById('t'), m = document.getElementById('m');
-let tries = 0;
+const t = document.getElementById('t'), m = document.getElementById('m'), solo = document.getElementById('solo');
+let url = null, lastApi = 0, tries = 0;
+async function address() {
+  // o endereço só é pedido ao GitHub de 30 em 30 s (limite de pedidos); entretanto testa-se o PC directamente
+  if (url && Date.now() - lastApi < 30000) return url;
+  lastApi = Date.now();
+  const r = await fetch(API + '&n=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+  if (r.ok) url = (await r.json()).url;
+  return url;
+}
 async function find() {
   tries++;
   try {
-    const r = await fetch(API + '&n=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
-    if (!r.ok) throw new Error('sem endereço');
-    const { url } = await r.json();
-    const ok = await fetch(url + '/api/hub', { cache: 'no-store' }).then((x) => x.ok).catch(() => false);
-    if (ok) { t.textContent = 'PC encontrado'; m.textContent = 'A abrir o comando…'; location.replace(url + '/comando.html#key=' + encodeURIComponent(k)); return; }
+    const u = await address();
+    if (u && await fetch(u + '/api/hub', { cache: 'no-store' }).then((x) => x.ok).catch(() => false)) {
+      t.textContent = 'PC encontrado'; m.textContent = 'A abrir…';
+      location.replace(u + '/comando.html#key=' + encodeURIComponent(k)); return;
+    }
   } catch (e) { /* tentar de novo */ }
   t.textContent = 'À espera do PC…';
-  m.innerHTML = 'No computador, abra <b>Casa 3D – Comando</b> (ambiente de trabalho). Esta página liga-se sozinha assim que o PC estiver pronto.';
-  setTimeout(find, tries < 10 ? 3000 : 6000);
+  m.innerHTML = 'No computador, abra <b>Casa 3D – Comando</b>. Esta página liga-se sozinha quando o PC estiver pronto.';
+  if (tries >= 2) solo.classList.remove('hidden');
+  setTimeout(find, 4000);
 }
+solo.onclick = () => location.replace('comando.html#solo=1&key=' + encodeURIComponent(k));
 if (!k) { t.textContent = 'QR incompleto'; m.textContent = 'Use o QR Code do comando gerado no seu PC.'; document.querySelector('.sp').remove(); }
 else find();
 </script>

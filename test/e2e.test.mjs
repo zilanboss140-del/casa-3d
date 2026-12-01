@@ -9,7 +9,7 @@ let fails = 0, n = 0;
 const ok = (c, name, extra = '') => { n++; if (!c) fails++; console.log(`${c ? 'OK  ' : 'FALHA'} ${name}${extra ? ' — ' + extra : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const hub = spawn(process.execPath, ['hub/server.mjs', '--http', HP, '--https', SP, '--no-tunnel'], { stdio: ['ignore', 'pipe', 'pipe'] });
+const hub = spawn(process.execPath, ['hub/server.mjs', '--http', HP, '--https', SP, '--no-tunnel', '--no-auto-open'], { stdio: ['ignore', 'pipe', 'pipe'] });
 await new Promise((res, rej) => { hub.stdout.on('data', (d) => /Telemóvel|PC \(ecrã\)/.test(d) && res()); hub.on('exit', rej); setTimeout(res, 8000); });
 await sleep(300);
 
@@ -83,6 +83,19 @@ ctrl.send(JSON.stringify(['ping', 123]));
 ok(!!(await waitFor(ctrl, (m) => m[0] === 'pong' && m[1] === 123)), 'ping/pong telemóvel → PC → telemóvel (medição de latência)');
 disp.send(JSON.stringify(['room', 'Sala de estar']));
 ok(!!(await waitFor(ctrl, (m) => m[0] === 'room')), 'PC envia a divisão actual para o telemóvel');
+
+// 8b. DOIS ecrãs abertos no PC (a causa do "não mexe"): o telemóvel é avisado e ambos recebem a pose
+const dispB = await open(`ws://127.0.0.1:${HP}/ws?role=display`);
+ok(!!(await waitFor(ctrl, (m) => m[0] === 'displays' && m[1] === 2)), 'telemóvel é avisado de que há 2 ecrãs no PC');
+disp.msgs.length = 0;
+ctrl.send(sample());
+const gA = await waitFor(disp, (m) => m[0] === 't'), gB = await waitFor(dispB, (m) => m[0] === 't');
+ok(!!gA && !!gB, 'os dois ecrãs recebem a pose');
+dispB.close();
+ok(!!(await waitFor(ctrl, (m, i) => m[0] === 'displays' && m[1] === 1 && i > ctrl.msgs.findIndex((x) => x[0] === 'displays' && x[1] === 2))), 'ao fechar um ecrã o telemóvel é avisado');
+// 8c. diagnóstico do telemóvel fica registado e chega ao PC
+ctrl.send(JSON.stringify(['stat', { m: 'vio', hz: 60, sensorHz: 60, steps: 12, q: 'ok', dir: 'fwd', flow: 0.8, x: 1, z: -5, yaw: 10, dc: 1, rtt: 9, ua: 'teste' }]));
+ok(!!(await waitFor(disp, (m) => m[0] === 'stat' && m[1].steps === 12)), 'estado do telemóvel (passos, sensores) chega ao PC');
 
 // 9. Desligar e voltar a ligar (perda de rede) com o token
 const token = paired[1].token;

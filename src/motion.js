@@ -23,6 +23,12 @@ export function detectPose(axes) { return Math.abs(axes.y[2]) > 0.7 ? 'camera' :
 
 // Atitude: direcção (heading) e elevação do vector de apontar + inclinação lateral (roll).
 export function attitude(axes, pose) {
+  if (pose === 'hand') {
+    // telemóvel segurado à frente (de pé, inclinado ou deitado): a frente é a soma da câmara (-z) com o topo (y),
+    // estável em qualquer inclinação; o olhar vertical segue a câmara.
+    const fx = -axes.z[0] + axes.y[0], fy = -axes.z[1] + axes.y[1];
+    return { heading: Math.atan2(fx, fy), elev: Math.asin(clamp(-axes.z[2], -1, 1)), roll: Math.asin(clamp(axes.x[2], -1, 1)) };
+  }
   const p = pose === 'camera' ? axes.z.map((v) => -v) : axes.y;
   return {
     heading: Math.atan2(p[0], p[1]),           // positivo = rodar para a direita (sentido horário visto de cima)
@@ -49,9 +55,10 @@ export class OneEuro {
 
 // Seguidor de orientação: calibração, recentragem, desenrolar do ângulo e filtragem.
 export class OrientationTracker {
-  constructor() {
+  constructor(forcePose = null) {
     this.f = { h: new OneEuro(), e: new OneEuro(), r: new OneEuro() };
-    this.pose = 'remote';
+    this.forcePose = forcePose;
+    this.pose = forcePose || 'remote';
     this.neutral = null;     // {heading, elev, roll}
     this.unwrapped = 0; this.lastH = null;
     this.last = null; this.calSamples = null;
@@ -62,7 +69,7 @@ export class OrientationTracker {
   }
   update(alpha, beta, gamma, tMs) {
     const axes = deviceAxes(alpha, beta, gamma);
-    if (!this.neutral) { this.pose = detectPose(axes); }
+    if (!this.neutral) { this.pose = this.forcePose || detectPose(axes); }
     const a = attitude(axes, this.pose);
     if (this.calSamples) this.calSamples.push(a);
     if (!this.neutral) this.neutral = { ...a };
@@ -105,24 +112,34 @@ export class OrientationTracker {
 }
 
 // Passos reais (pedómetro) a partir da magnitude da aceleração com gravidade.
+// Limiar ADAPTATIVO: aprende a amplitude da passada de cada pessoa (passos suaves com o telemóvel nas mãos
+// ou passos fortes), com um mínimo que rejeita o tremor da mão parada. Filtros dependentes do tempo
+// (funciona igual a 50, 60 ou 100 Hz).
 export class StepDetector {
   constructor() {
-    this.lp = 9.81; this.base = 9.81; this.high = false; this.last = -1e9; this.minInt = 280; this.th = 1.25;
-    this.peak = 0; this.trough = 0; this.range = 4; // amplitude da passada (m/s²), usada no comprimento do passo
+    this.lp = 9.81; this.lp2 = 9.81; this.base = 9.81; this.high = false; this.last = -1e9; this.tPrev = null;
+    this.minInt = 260; this.amp = 1.4; this.minTh = 0.42; this.count = 0;
+    this.peak = 0; this.trough = 0; this.range = 3; // amplitude da passada (m/s²), usada no comprimento do passo
   }
+  get th() { return clamp(0.45 * this.amp, this.minTh, 1.6); }
   update(mag, tMs) {
-    this.lp += 0.3 * (mag - this.lp);
-    this.base += 0.02 * (this.lp - this.base);
-    const d = this.lp - this.base;
+    const dt = this.tPrev == null ? 0.016 : clamp((tMs - this.tPrev) / 1000, 0.002, 0.1); this.tPrev = tMs;
+    const a = 1 - Math.exp(-dt * 2 * Math.PI * 3.2);           // passa-baixo ~3 Hz (2 estágios)
+    this.lp += a * (mag - this.lp); this.lp2 += a * (this.lp - this.lp2);
+    this.base += (1 - Math.exp(-dt / 1.5)) * (this.lp2 - this.base); // média lenta (~1,5 s)
+    const d = this.lp2 - this.base;
     if (this.high) this.peak = Math.max(this.peak, d); else this.trough = Math.min(this.trough, d);
     if (!this.high && d > this.th && tMs - this.last > this.minInt) {
-      this.high = true; this.last = tMs; this.peak = d; return true;
+      this.high = true; this.last = tMs; this.peak = d; this.count++; return true;
     }
-    if (this.high && d < 0.25) {          // fim da fase alta: amplitude completa do ciclo anterior
+    if (this.high && d < this.th * 0.25) {   // fim da fase alta: aprender a amplitude deste ciclo
       this.high = false;
-      this.range += (clamp(this.peak - this.trough, 1, 14) - this.range) * 0.5;
+      this.amp += (clamp(this.peak, 0.5, 8) - this.amp) * 0.35;
+      this.range += (clamp(this.peak - this.trough, 0.8, 14) - this.range) * 0.5;
       this.trough = d;
     }
+    // sem passos há algum tempo: o limiar volta a baixar devagar (para apanhar o próximo andar suave)
+    if (tMs - this.last > 1500) this.amp += (1.1 - this.amp) * (1 - Math.exp(-dt / 2));
     return false;
   }
   // Comprimento do passo (fórmula de Weinberg): L = K · (amax − amin)^(1/4)
@@ -207,14 +224,19 @@ export class FlowEstimator {
     let mx = 0, my = 0, mu = 0, mv = 0;
     for (const p of vecs) { mx += p.x; my += p.y; mu += p.u; mv += p.v; }
     mx /= n; my /= n; mu /= n; mv /= n;
-    let num = 0, den = 0;
-    for (const p of vecs) { num += (p.x - mx) * (p.u - mu) + (p.y - my) * (p.v - mv); den += (p.x - mx) ** 2 + (p.y - my) ** 2; }
-    const d = den > 0 ? num / den : 0;
+    // modelo: u = tx + d·x − c·y,  v = ty + d·y + c·x  (c = rotação no plano da imagem, ex.: telemóvel a inclinar
+    // de lado — estimada à parte para não contaminar a expansão nem a translação)
+    let num = 0, numc = 0, den = 0;
+    for (const p of vecs) {
+      const X = p.x - mx, Y = p.y - my, U = p.u - mu, V = p.v - mv;
+      num += X * U + Y * V; numc += X * V - Y * U; den += X * X + Y * Y;
+    }
+    const d = den > 0 ? num / den : 0, cr = den > 0 ? numc / den : 0;
     let err = 0;
-    const tx = mu - d * mx, ty = mv - d * my;
-    for (const p of vecs) err += (p.u - tx - d * p.x) ** 2 + (p.v - ty - d * p.y) ** 2;
+    const tx = mu - d * mx + cr * my, ty = mv - d * my - cr * mx;
+    for (const p of vecs) err += (p.u - tx - d * p.x + cr * p.y) ** 2 + (p.v - ty - d * p.y - cr * p.x) ** 2;
     const rms = Math.sqrt(err / n);
-    return { n, conf: clamp(n / 20, 0, 1) * clamp(1.5 / (rms + 0.3), 0, 1), tx, ty, div: d };
+    return { n, conf: clamp(n / 20, 0, 1) * clamp(1.5 / (rms + 0.3), 0, 1), tx, ty, div: d, curl: cr };
   }
 }
 

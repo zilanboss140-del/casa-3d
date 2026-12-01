@@ -218,6 +218,7 @@ function teleport(room) {
   player.pitch = room.ext ? 0.02 : -0.06;
   gyro.calYaw = player.yaw; gyro.needCal = true;
   remote.needAlign = true; remote.pending = [0, 0]; remote.alignYaw = remote.target ? remote.target.yaw : null;
+  syncPhone();
   flash(room.name);
 }
 function currentRoom(p) {
@@ -314,6 +315,8 @@ const xrTurn = { lock: false };
 function jump() { if (player.pos.y < 0.01) player.vy = 3.6; }
 
 // ---------------- Comando por movimento (telemóvel) ----------------
+// o telemóvel também mostra a casa: mantê-lo na mesma posição quando o PC muda de divisão
+function syncPhone() { sendToPhone(['tp', { x: player.pos.x, z: player.pos.z, yaw: player.yaw }]); }
 function remoteActive() {
   return remote.linked && remote.enabled && remote.target && performance.now() - remote.lastMsgT < 1500 && !renderer.xr.isPresenting;
 }
@@ -375,10 +378,12 @@ function buildRemoteUI() {
     const t = remote.target, on = remote.linked;
     $('remoteStatus').innerHTML = !remote.hub ? 'Indisponível nesta versão online'
       : on ? `<b class="ok">Telemóvel ligado</b> · ${t ? (t.m === 'xr' ? '6DoF ARCore' : 'visual-inercial') : 'a aguardar sensores'}` : 'Nenhum telemóvel ligado';
-    $('remoteStats').textContent = on && t ? `${remote.direct ? 'Wi-Fi directo' : 'Internet'} · ${remote.rtt ?? '—'} ms · ${remote.hz} Hz · X ${t.x.toFixed(2)} Z ${(-t.z).toFixed(2)} · ${t.v.toFixed(1)} m/s` : '';
+    const st = remote.stat && performance.now() - remote.stat.at < 6000 ? remote.stat : null;
+    $('remoteStats').textContent = on && t ? (st && st.m === 'vio' ? `passos ${st.steps} · sensores ${st.sensorHz} Hz · ` : '') + `${remote.direct ? 'Wi-Fi directo' : 'Internet'} · ${remote.rtt ?? '—'} ms · ${remote.hz} Hz · X ${t.x.toFixed(2)} Z ${(-t.z).toFixed(2)} · ${t.v.toFixed(1)} m/s` : '';
     const ban = $('trackBanner');
     const stale = on && remote.enabled && t && performance.now() - remote.lastMsgT > 1500;
     const msg = !on || !remote.enabled || !t ? '' : stale ? 'Sem dados do telemóvel — a aguardar ligação…'
+      : st && st.sensorHz === 0 ? 'O telemóvel não está a enviar dados dos sensores — confirme a autorização de movimento'
       : t.q === 'lost' ? 'Rastreamento perdido no telemóvel — aponte a câmara para o ambiente (luz e objectos) para recalibrar'
       : t.q === 'low' ? 'Precisão reduzida — a câmara do telemóvel vê pouca textura' : '';
     ban.textContent = msg; ban.classList.toggle('hidden', !msg || (state.mode !== 'walk' && state.mode !== 'tour'));
@@ -394,7 +399,8 @@ function buildRemoteUI() {
     onPeer(on) {
       if (on) {
         modal.classList.add('hidden');
-        if (state.mode !== 'walk') setMode('walk');
+        if (state.mode !== 'walk') setMode('walk'); else syncPhone();
+        setTimeout(syncPhone, 800);
         toast('Telemóvel ligado — caminhe para explorar a casa');
       } else toast('Telemóvel desligado');
     },
