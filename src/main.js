@@ -217,7 +217,7 @@ function teleport(room) {
   player.yaw = yawTo(lx - sx, ly - sy);
   player.pitch = room.ext ? 0.02 : -0.06;
   gyro.calYaw = player.yaw; gyro.needCal = true;
-  remote.needAlign = true; remote.pending = [0, 0];
+  remote.needAlign = true; remote.pending = [0, 0]; remote.alignYaw = remote.target ? remote.target.yaw : null;
   flash(room.name);
 }
 function currentRoom(p) {
@@ -319,10 +319,16 @@ function remoteActive() {
 }
 function applyRemoteLook(dt) {
   const t = remote.target;
-  if (remote.needAlign) { remote.baseYaw = player.yaw - t.yaw; remote.needAlign = false; }
-  const k = 1 - Math.exp(-dt / 0.035);                       // estabilização (~35 ms)
-  player.yaw = angLerp(player.yaw, remote.baseYaw + t.yaw, k);
-  player.pitch += (THREE.MathUtils.clamp(t.pitch, -1.3, 1.3) - player.pitch) * k;
+  // alinhar pela amostra da calibração (não pela mais recente — podem chegar várias de rajada após uma falha de rede)
+  if (remote.needAlign) { remote.baseYaw = player.yaw - (remote.alignYaw ?? t.yaw); remote.needAlign = false; }
+  // Previsão: compensa a latência da rede + o tempo desde a última amostra (máx. 80 ms), amortecida para não ultrapassar
+  const oneWay = remote.direct ? 0.004 : Math.min(0.06, (remote.rtt || 80) / 2000);
+  const since = (performance.now() - remote.arrivedAt) / 1000;
+  if (since > 0.1) { remote.yawRate *= 0.7; remote.pitchRate *= 0.7; }      // sem amostras novas: deixar de prever
+  const h = Math.min(0.08, oneWay + Math.min(since, 0.05)) * 0.85;
+  const k = 1 - Math.exp(-dt / 0.018);                       // estabilização leve (~18 ms): suave sem atraso perceptível
+  player.yaw = angLerp(player.yaw, remote.baseYaw + t.yaw + remote.yawRate * h, k);
+  player.pitch += (THREE.MathUtils.clamp(t.pitch + remote.pitchRate * h, -1.3, 1.3) - player.pitch) * k;
 }
 let bumpT = 0;
 function applyRemoteMove(dt) {
@@ -331,15 +337,17 @@ function applyRemoteMove(dt) {
   // deslocamento físico detectado → referencial da casa (alinhado com a rotação actual)
   const [wx, wz] = rotY(px, pz, remote.baseYaw);
   const L = Math.hypot(wx, wz);
-  const maxStep = (remote.target.m === 'xr' ? 4.0 : 1.9) * dt;  // suaviza passos discretos do modo visual-inercial
+  const maxStep = (remote.target.m === 'xr' ? 8.0 : 3.0) * dt;  // só trava saltos anómalos; andar normal passa directo
   const k = L > maxStep ? maxStep / L : 1;
   const mx = wx * k, mz = wz * k;
   remote.pending = [px * (1 - k), pz * (1 - k)];
-  let blocked = false;
-  if (!collides(player.pos.x + mx, player.pos.z)) player.pos.x += mx; else blocked = true;
-  if (!collides(player.pos.x, player.pos.z + mz)) player.pos.z += mz; else blocked = true;
-  if (blocked) {
-    remote.pending = [0, 0];                                 // não acumular movimento contra a parede
+  let bx = false, bz = false;
+  if (!collides(player.pos.x + mx, player.pos.z)) player.pos.x += mx; else bx = true;
+  if (!collides(player.pos.x, player.pos.z + mz)) player.pos.z += mz; else bz = true;
+  if (bx || bz) {
+    // não acumular movimento contra a parede: descartar só a componente bloqueada (desliza ao longo da parede)
+    const [rx, rz] = rotY(remote.pending[0], remote.pending[1], remote.baseYaw);
+    remote.pending = rotY(bx ? 0 : rx, bz ? 0 : rz, -remote.baseYaw);
     const now = performance.now();
     if (now - bumpT > 400) { bumpT = now; sendToPhone(['bump']); }
   }
@@ -352,7 +360,7 @@ function buildRemoteUI() {
   $('pairLanding').onclick = openPair;
   $('pairClose').onclick = () => modal.classList.add('hidden');
   $('pairNew').onclick = () => newCode();
-  $('remoteOn').onchange = (e) => { remote.enabled = e.target.checked; remote.needAlign = true; remote.pending = [0, 0]; };
+  $('remoteOn').onchange = (e) => { remote.enabled = e.target.checked; remote.needAlign = true; remote.pending = [0, 0]; remote.alignYaw = remote.target ? remote.target.yaw : null; };
   let lastUrl = '';
   function showSession(s) {
     const qurl = s.permanentUrl || s.url;
@@ -367,7 +375,7 @@ function buildRemoteUI() {
     const t = remote.target, on = remote.linked;
     $('remoteStatus').innerHTML = !remote.hub ? 'Indisponível nesta versão online'
       : on ? `<b class="ok">Telemóvel ligado</b> · ${t ? (t.m === 'xr' ? '6DoF ARCore' : 'visual-inercial') : 'a aguardar sensores'}` : 'Nenhum telemóvel ligado';
-    $('remoteStats').textContent = on && t ? `X ${t.x.toFixed(2)} · Z ${(-t.z).toFixed(2)} · Y ${t.y.toFixed(2)} · ${t.v.toFixed(1)} m/s · ${remote.hz} Hz · ${remote.rtt ?? '—'} ms` : '';
+    $('remoteStats').textContent = on && t ? `${remote.direct ? 'Wi-Fi directo' : 'Internet'} · ${remote.rtt ?? '—'} ms · ${remote.hz} Hz · X ${t.x.toFixed(2)} Z ${(-t.z).toFixed(2)} · ${t.v.toFixed(1)} m/s` : '';
     const ban = $('trackBanner');
     const stale = on && remote.enabled && t && performance.now() - remote.lastMsgT > 1500;
     const msg = !on || !remote.enabled || !t ? '' : stale ? 'Sem dados do telemóvel — a aguardar ligação…'

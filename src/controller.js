@@ -1,8 +1,10 @@
-// Página do telemóvel: rastreia o movimento físico e envia a pose ao PC por WebSocket.
+// Página do telemóvel: rastreia o movimento físico e envia a pose ao PC.
 //  Modo 'xr'  → WebXR immersive-ar (ARCore): odometria visual-inercial real, posição X/Y/Z em metros.
 //  Modo 'vio' → sem WebXR (ex.: iPhone): fluxo óptico da câmara (rotação compensada pelo giroscópio)
-//               dá a direcção do deslocamento; o acelerómetro detecta os passos (distância).
-import { OrientationTracker, OneEuro, StepDetector, FlowEstimator, stepDirection, DIR_OFFSET,
+//               dá a direcção do deslocamento; o acelerómetro detecta os passos e a sua amplitude.
+// Transporte: WebSocket (controlo + recurso) e, sempre que possível, canal directo WebRTC pelo Wi-Fi
+// (P2P, sem reenvios nem ordem forçada → a pose mais recente chega em poucos milissegundos).
+import { OrientationTracker, OneEuro, StepDetector, StepWalker, FlowEstimator, stepDirection, DIR_OFFSET,
   yawPitchFromQuat, rotY, forwardOf, wrap, D2R } from './motion.js';
 
 const $ = (id) => document.getElementById(id);
@@ -16,9 +18,10 @@ let downSince = 0;
 // sem ligação há muito tempo (PC reiniciado → endereço novo): voltar à página fixa, que encontra o PC sozinha
 setInterval(() => { if (key && !linked && downSince && Date.now() - downSince > 9000) location.replace(FIXED + '#k=' + encodeURIComponent(key)); }, 1000);
 
-// ---------------- Ligação ao PC (WebSocket, reconexão automática) ----------------
+// ---------------- Ligação ao PC: WebSocket (reconexão automática) ----------------
 let ws = null, linked = false, backoff = 400, seq = 0, rtt = null, stopped = false;
 function setStatus(kind, txt) { $('dot').className = 'dot ' + kind; $('status').textContent = txt; }
+function statusLinked() { setStatus('ok', dcOpen ? 'Ligado ao PC · Wi-Fi directo' : 'Ligado ao PC · Internet'); }
 function connect() {
   if (stopped) return;
   if (!sid && !key) { setStatus('bad', 'Abra esta página pelo QR Code do PC'); return; }
@@ -26,16 +29,7 @@ function connect() {
   const q = new URLSearchParams({ role: 'controller', sid: sid || '' });
   if (token) q.set('token', token); else if (key) q.set('key', key); else if (code) q.set('code', code);
   ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?${q}`);
-  ws.onmessage = (e) => {
-    const m = JSON.parse(e.data);
-    if (m[0] === 'paired') {
-      localStorage.setItem(TK, m[1].token); linked = true; backoff = 400; code = null; downSince = 0;
-      if (!key) history.replaceState(null, '', location.pathname + '#sid=' + m[1].sid);
-      setStatus('ok', 'Ligado ao PC'); track.cal++; // o PC realinha a personagem
-    } else if (m[0] === 'pong') rtt = performance.now() - m[1];
-    else if (m[0] === 'room') $('room').textContent = m[1];
-    else if (m[0] === 'bump') navigator.vibrate?.(35);
-  };
+  ws.onmessage = (e) => onMsg(JSON.parse(e.data), 'ws');
   ws.onclose = (e) => {
     linked = false; downSince ||= Date.now();
     if (key && (e.code === 4001 || e.code === 4004)) { localStorage.removeItem(TK); if (token) { setTimeout(connect, 200); return; } }
@@ -50,23 +44,71 @@ function connect() {
     setTimeout(connect, backoff); backoff = Math.min(backoff * 1.7, 4000);
   };
 }
-function send(msg) {
-  if (!ws || ws.readyState !== 1 || !linked) return;
-  if (ws.bufferedAmount > 8000) return; // rede lenta: descartar amostras antigas (a seguinte substitui)
-  ws.send(JSON.stringify(msg));
+function onMsg(m, via) {
+  if (m[0] === 'paired') {
+    localStorage.setItem(TK, m[1].token); linked = true; backoff = 400; code = null; downSince = 0;
+    if (!key) history.replaceState(null, '', location.pathname + '#sid=' + m[1].sid);
+    statusLinked(); recal(); // o PC realinha a personagem
+  } else if (m[0] === 'pong') { const r = performance.now() - m[1]; rtt = rtt == null ? r : rtt + (r - rtt) * 0.3; }
+  else if (m[0] === 'room') $('room').textContent = m[1];
+  else if (m[0] === 'bump') navigator.vibrate?.(35);
+  else if (m[0] === 'rtc-hello' && via === 'ws') startRTC(m[1]);
+  else if (m[0] === 'rtc' && via === 'ws') onRTC(m[1]);
 }
-setInterval(() => send(['ping', performance.now()]), 1000);
-addEventListener('pagehide', () => { try { ws?.close(1000); } catch { /* */ } });
+function sendWS(msg) {
+  if (!ws || ws.readyState !== 1 || !linked) return false;
+  if (ws.bufferedAmount > 4000) return false; // rede lenta: descartar amostras antigas (a seguinte substitui)
+  ws.send(JSON.stringify(msg)); return true;
+}
+// Pose: canal directo se aberto, senão WebSocket. Controlo: sempre WebSocket.
+function sendPose(msg) {
+  if (dcOpen && dc.bufferedAmount < 2000) { try { dc.send(JSON.stringify(msg)); return; } catch { /* recurso */ } }
+  sendWS(msg);
+}
+setInterval(() => { const m = ['ping', performance.now()]; if (dcOpen) { try { dc.send(JSON.stringify(m)); return; } catch { /* */ } } sendWS(m); }, 700);
+addEventListener('pagehide', () => { try { ws?.close(1000); pc?.close(); } catch { /* */ } });
+
+// ---------------- Canal directo WebRTC (P2P pela rede local) ----------------
+let pc = null, dc = null, dcOpen = false, rtcTarget = null;
+const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
+async function startRTC(target) {
+  if (!window.RTCPeerConnection) return;
+  try { pc?.close(); } catch { /* */ }
+  dcOpen = false; rtcTarget = target;
+  pc = new RTCPeerConnection({ iceServers: ICE });
+  dc = pc.createDataChannel('pose', { ordered: false, maxRetransmits: 0 });
+  dc.onopen = () => { dcOpen = true; rtt = null; if (linked) statusLinked(); };
+  dc.onclose = () => { dcOpen = false; if (linked) statusLinked(); };
+  dc.onmessage = (e) => onMsg(JSON.parse(e.data), 'dc');
+  pc.onicecandidate = (e) => { if (e.candidate) sendWS(['rtc', { to: rtcTarget, c: e.candidate.toJSON() }]); };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') { dcOpen = false; if (linked) statusLinked(); }
+  };
+  await pc.setLocalDescription(await pc.createOffer());
+  sendWS(['rtc', { to: target, sdp: pc.localDescription }]);
+}
+async function onRTC(d) {
+  if (!pc || d.from !== rtcTarget) return;
+  try {
+    if (d.sdp) await pc.setRemoteDescription(d.sdp);
+    else if (d.c) await pc.addIceCandidate(d.c);
+  } catch (e) { console.warn('rtc', e); }
+}
 
 // ---------------- Estado do rastreamento ----------------
-const track = { mode: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, v: 0, q: 'ok', cal: 0, trail: [] };
-let lastSend = 0, sentCount = 0, hz = 0;
+const track = { mode: null, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, v: 0, q: 'ok', cal: 0, calYaw: 0, trail: [] };
+// nova calibração: a rotação de referência vai em todas as amostras → o PC alinha mesmo que cheguem fora de ordem
+let calPending = false;
+function recal() { track.cal++; calPending = true; }
+let lastUI = 0, sentCount = 0, hz = 0, lastTrail = 0;
+const r4 = (v) => Math.round(v * 10000) / 10000;
 function emit(now) {
-  track.trail.push([track.x, track.z]); if (track.trail.length > 600) track.trail.shift();
-  const r = (v) => Math.round(v * 10000) / 10000;
-  send(['t', { m: track.mode, x: r(track.x), y: r(track.y), z: r(track.z), yaw: r(track.yaw), pitch: r(track.pitch), v: r(track.v), q: track.q, c: track.cal, s: ++seq, l: rtt == null ? null : Math.round(rtt) }]);
+  if (calPending) { calPending = false; track.calYaw = track.yaw; }
+  if (now - lastTrail > 50) { lastTrail = now; track.trail.push([track.x, track.z]); if (track.trail.length > 400) track.trail.shift(); }
+  sendPose(['t', { m: track.mode, x: r4(track.x), y: r4(track.y), z: r4(track.z), yaw: r4(track.yaw), pitch: r4(track.pitch), v: r4(track.v),
+    q: track.q, c: track.cal, cy: r4(track.calYaw), s: ++seq, ts: Math.round(now * 10) / 10, p: dcOpen ? 'p2p' : 'net', l: rtt == null ? null : Math.round(rtt) }]);
   sentCount++;
-  if (now - lastSend > 120) { lastSend = now; ui(); }
+  if (now - lastUI > 120) { lastUI = now; ui(); }
 }
 setInterval(() => { hz = sentCount; sentCount = 0; }, 1000);
 
@@ -74,7 +116,8 @@ function setAlert(txt) { const a = $('alert'); a.classList.toggle('hidden', !txt
 function ui() {
   $('vX').textContent = track.x.toFixed(2); $('vZ').textContent = (-track.z).toFixed(2); $('vY').textContent = track.y.toFixed(2);
   $('vYaw').textContent = Math.round(-track.yaw / D2R) + '°'; $('vPitch').textContent = Math.round(track.pitch / D2R) + '°';
-  $('vSpd').textContent = track.v.toFixed(1); $('hz').textContent = hz; $('lat').textContent = rtt == null ? '—' : Math.round(rtt) + ' ms';
+  $('vSpd').textContent = track.v.toFixed(1); $('hz').textContent = hz;
+  $('lat').textContent = rtt == null ? '—' : Math.round(rtt) + ' ms' + (dcOpen ? ' (Wi-Fi)' : ' (Internet)');
   const c = $('trail'), g = c.getContext('2d'); g.clearRect(0, 0, c.width, c.height);
   const s = 22, cx = c.width / 2, cy = c.height / 2, lx = track.x, lz = track.z;
   g.strokeStyle = 'rgba(201,164,106,.8)'; g.lineWidth = 3; g.beginPath();
@@ -94,7 +137,8 @@ async function startXR() {
   const gl = $('xrgl').getContext('webgl', { xrCompatible: true, alpha: true });
   session.updateRenderState({ baseLayer: new XRWebGLLayer(session, gl) });
   const ref = await session.requestReferenceSpace('local');
-  const F = { x: new OneEuro(2.0, 1.2), y: new OneEuro(1.5, 0.8), z: new OneEuro(2.0, 1.2), yaw: new OneEuro(1.6, 0.6), pitch: new OneEuro(1.6, 0.6) };
+  // A pose do ARCore já é estável: filtros leves (cortes altos) → resposta quase imediata, só tira o tremor fino
+  const F = { x: new OneEuro(4.5, 2.5), y: new OneEuro(3.0, 1.5), z: new OneEuro(4.5, 2.5), yaw: new OneEuro(4.0, 1.5), pitch: new OneEuro(4.0, 1.5) };
   let base = null, last = null, lostSince = 0, prevT = 0, px = 0, pz = 0;
   session.addEventListener('end', () => { setAlert('Sessão AR terminada. Recarregue a página para continuar.'); track.q = 'lost'; emit(performance.now()); });
   const onFrame = (t, frame) => {
@@ -112,7 +156,7 @@ async function startXR() {
     lostSince = 0;
     const p = pose.transform.position, o = pose.transform.orientation;
     const a = yawPitchFromQuat(o.x, o.y, o.z, o.w);
-    if (!base) { base = { x: p.x, y: p.y, z: p.z, yaw: a.yaw, pitch: a.pitch }; track.cal++; }
+    if (!base) { base = { x: p.x, y: p.y, z: p.z, yaw: a.yaw, pitch: a.pitch }; recal(); }
     // Relocalização (salto brusco da pose): absorver o salto em vez de mover a personagem
     if (last && (Math.hypot(p.x - last.x, p.z - last.z) > 0.35 || Math.abs(wrap(a.yaw - last.yaw)) > 0.6)) {
       base.x += p.x - last.x; base.y += p.y - last.y; base.z += p.z - last.z; base.yaw += wrap(a.yaw - last.yaw);
@@ -122,12 +166,11 @@ async function startXR() {
     last = { x: p.x, y: p.y, z: p.z, yaw: a.yaw };
     track.q = 'ok';
     const [rx, rz] = rotY(p.x - base.x, p.z - base.z, -base.yaw);
-    const ms = t;
-    track.x = F.x.filter(rx, ms); track.z = F.z.filter(rz, ms); track.y = F.y.filter(p.y - base.y, ms);
-    track.yaw = F.yaw.filter(wrapNear(a.yaw - base.yaw, track.yaw), ms);
-    track.pitch = F.pitch.filter(a.pitch - base.pitch, ms);
+    track.x = F.x.filter(rx, t); track.z = F.z.filter(rz, t); track.y = F.y.filter(p.y - base.y, t);
+    track.yaw = F.yaw.filter(wrapNear(a.yaw - base.yaw, track.yaw), t);
+    track.pitch = F.pitch.filter(a.pitch - base.pitch, t);
     const dt = (t - prevT) / 1000; prevT = t;
-    if (dt > 0 && dt < 0.2) track.v += (Math.hypot(track.x - px, track.z - pz) / dt - track.v) * 0.1;
+    if (dt > 0 && dt < 0.2) track.v += (Math.hypot(track.x - px, track.z - pz) / dt - track.v) * 0.15;
     px = track.x; pz = track.z;
     emit(t);
   };
@@ -140,68 +183,77 @@ async function startVIO(perms) {
   await perms;
   track.mode = 'vio'; $('mode').textContent = 'Visual-inercial (precisão reduzida)';
   const video = $('cam');
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 320 }, height: { ideal: 240 } }, audio: false });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 30 } }, audio: false });
   video.srcObject = stream; video.classList.remove('hidden'); await video.play();
   try { await navigator.wakeLock?.request('screen'); } catch { /* */ }
 
-  const ori = new OrientationTracker(); ori.setStability(0.5);
+  const ori = new OrientationTracker(); ori.setStability(0.1);   // resposta rápida às rotações
   const steps = new StepDetector();
-  let rot = { yaw: 0, pitch: 0 }, lastMotion = 0, yawRate = 0, gotOri = false, gotMot = false;
+  const walker = new StepWalker();
+  let rot = { yaw: 0, pitch: 0 }, lastMotion = 0, yawRate = 0, gotOri = false, gotMot = false, lastOriEmit = 0;
+  const flowWin = [];  // resultados recentes do fluxo óptico
+  let lowSince = 0, lastStepT = 0;
+
   addEventListener('deviceorientation', (e) => {
     if (e.alpha == null) return; gotOri = true;
-    const o = ori.update(e.alpha, e.beta, e.gamma, performance.now());
+    const now = performance.now();
+    const o = ori.update(e.alpha, e.beta, e.gamma, now);
     track.yaw = o.yaw; track.pitch = o.pitch;
+    if (now - lastMotion > 40 && now - lastOriEmit > 12) { lastOriEmit = now; emit(now); } // sem devicemotion: enviar aqui
   });
-  const flowWin = [];  // resultados recentes do fluxo óptico
-  let lastStep = 0, lowSince = 0;
   addEventListener('devicemotion', (e) => {
     const now = performance.now(); gotMot = true;
     const dt = lastMotion ? Math.min(0.1, (now - lastMotion) / 1000) : 0; lastMotion = now;
     const rr = e.rotationRate || {};
     rot.yaw += (rr.gamma || 0) * D2R * dt; rot.pitch += (rr.beta || 0) * D2R * dt;
     yawRate = Math.abs(rr.gamma || 0);
-    const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
-    if (!steps.update(Math.hypot(g.x, g.y, g.z), now)) return;
-    if (yawRate > 70) return;                         // a rodar no lugar: não é passo em frente
-    const recent = flowWin.filter((r) => now - r.t < 800);
-    const w = recent.reduce((s, r) => s + r.conf, 0);
-    const acc = w > 0 ? {
-      conf: w / Math.max(1, recent.length),
-      div: recent.reduce((s, r) => s + r.div * r.conf, 0) / w,
-      tx: recent.reduce((s, r) => s + r.tx * r.conf, 0) / w,
-    } : null;
-    let dir = stepDirection(acc);
-    if (!dir) { dir = 'fwd'; track.q = 'low'; lowSince ||= now; } else { track.q = 'ok'; lowSince = 0; }
-    const L = 0.65, [fx, fz] = forwardOf(track.yaw + DIR_OFFSET[dir]);
-    track.x += fx * L; track.z += fz * L;
-    track.v = L / Math.max(0.3, (now - lastStep) / 1000); lastStep = now;
+    const g = e.accelerationIncludingGravity;
+    if (g && g.x != null && steps.update(Math.hypot(g.x, g.y, g.z), now) && yawRate < 70) { // a rodar no lugar ≠ passo
+      const recent = flowWin.filter((r) => now - r.t < 700);
+      const w = recent.reduce((s, r) => s + r.conf, 0);
+      const acc = w > 0 ? {
+        conf: w / Math.max(1, recent.length),
+        div: recent.reduce((s, r) => s + r.div * r.conf, 0) / w,
+        tx: recent.reduce((s, r) => s + r.tx * r.conf, 0) / w,
+      } : null;
+      let dir = stepDirection(acc);
+      if (!dir) { dir = 'fwd'; track.q = 'low'; lowSince ||= now; } else { track.q = 'ok'; lowSince = 0; }
+      walker.step(now, steps.stepLength(), DIR_OFFSET[dir]);
+      lastStepT = now;
+    }
+    // andar contínuo: percorre a distância dos passos detectados à cadência actual
+    const d = walker.advance(dt);
+    if (d > 0) { const [fx, fz] = forwardOf(track.yaw + walker.dirOff); track.x += fx * d; track.z += fz * d; }
+    track.v += ((dt > 0 ? d / dt : 0) - track.v) * 0.2;
+    emit(now);                                   // envio à taxa dos sensores (~60–100 Hz)
   });
 
-  // fluxo óptico a ~30 imagens/s, comparando com a imagem de 4 quadros antes
+  // fluxo óptico a ~30 imagens/s, comparando com a imagem de 3 quadros antes
   const portrait = video.videoHeight > video.videoWidth;
   const W = portrait ? 72 : 96, Hh = portrait ? 96 : 72;
   const est = new FlowEstimator(W, Hh, portrait ? 48 : 64);
   const cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
   const cx = cv.getContext('2d', { willReadFrequently: true });
   const ring = [];
+  let lastFrame = 0;
   const loop = () => {
     requestAnimationFrame(loop);
     const now = performance.now();
+    if (now - lastFrame < 30) return; lastFrame = now;        // ~30 Hz chega para a direcção
     cx.drawImage(video, 0, 0, W, Hh);
-    const d = cx.getImageData(0, 0, W, Hh).data, gray = new Uint8Array(W * Hh);
-    for (let i = 0; i < gray.length; i++) gray[i] = (d[i * 4] * 77 + d[i * 4 + 1] * 150 + d[i * 4 + 2] * 29) >> 8;
-    ring.push({ gray, rot: { ...rot }, t: now }); if (ring.length > 5) ring.shift();
-    if (ring.length === 5) {
+    const px = cx.getImageData(0, 0, W, Hh).data, gray = new Uint8Array(W * Hh);
+    for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8;
+    ring.push({ gray, rot: { ...rot }, t: now }); if (ring.length > 4) ring.shift();
+    if (ring.length === 4) {
       const a = ring[0];
       const r = est.estimate(a.gray, gray, { yaw: rot.yaw - a.rot.yaw, pitch: rot.pitch - a.rot.pitch });
       flowWin.push({ ...r, t: now }); while (flowWin.length && now - flowWin[0].t > 1500) flowWin.shift();
       if (r.conf < 0.15) { lowSince ||= now; } else if (track.q === 'ok') lowSince = 0;
     }
-    if (now - lastStep > 1200) track.v *= 0.9;
     if (!gotOri || !gotMot) setAlert('Sem dados dos sensores — confirme a autorização de movimento');
     else if (lowSince && now - lowSince > 3000) setAlert('Pouca textura na imagem — aponte a câmara para o ambiente com luz. Direcção dos passos assumida em frente.');
     else setAlert(null);
-    emit(now);
+    if (now - lastStepT > 3000 && track.q === 'low' && !lowSince) track.q = 'ok';
   };
   loop();
 }
@@ -232,4 +284,4 @@ $('start').addEventListener('click', begin);
 })();
 connect();
 if (!window.isSecureContext) $('startMsg').textContent = 'Esta página precisa de HTTPS para aceder aos sensores.';
-window.__track = track;
+window.__track = track; window.__emit = emit; window.__rtc = () => ({ dcOpen, state: pc?.connectionState, rtt });

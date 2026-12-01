@@ -46,8 +46,9 @@ O telemóvel funciona como dispositivo de rastreamento: caminha fisicamente e a 
 | Android com ARCore (Chrome) | WebXR `immersive-ar` — odometria visual-inercial do ARCore | Posição X/Y/Z real em metros + rotação (6DoF) |
 | iPhone / sem WebXR | Fluxo óptico da câmara com a rotação do giroscópio subtraída + pedómetro | Direcção de cada passo (frente/trás/esquerda/direita) + rotação; distância por passo ≈ 0,65 m (precisão reduzida, sinalizada) |
 
-- Comunicação: WebSocket. O hub (`hub/server.mjs`) abre um túnel HTTPS gratuito da Cloudflare (`cloudflared`) para o telemóvel ter certificado válido; sem Internet usa a rede local (`https://IP:8443`, aceitar o aviso de certificado).
+- Comunicação: canal directo WebRTC pelo Wi-Fi (P2P, sem reenvios — a pose mais recente chega em poucos ms) quando a rede o permite; senão WebSocket. O hub (`hub/server.mjs`) abre um túnel HTTPS gratuito da Cloudflare (`cloudflared`) para o telemóvel ter certificado válido; sem Internet usa a rede local (`https://IP:8443`, aceitar o aviso de certificado).
 - Segurança: código de 6 dígitos de uso único (expira em 10 min) + token de sessão para reconexão automática; o ecrã e o código só são acessíveis no próprio PC; bloqueio após 5 tentativas erradas.
+- Resposta rápida: filtros One Euro afinados para seguir movimentos rápidos, estabilização de ~18 ms no PC e previsão da rotação que compensa a latência da Internet. No iPhone o andar é contínuo (velocidade pela cadência, comprimento do passo pela intensidade da passada).
 - O PC aplica só deslocamentos detectados (rotação ≠ deslocamento), com filtro One Euro, estabilização e colisões com paredes e mobiliário. Se o rastreamento se perde, a personagem pára e aparece o aviso para recalibrar.
 - Teclado e rato continuam activos ao mesmo tempo (interruptor "Controlo pelo telemóvel" no painel).
 

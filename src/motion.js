@@ -106,15 +106,48 @@ export class OrientationTracker {
 
 // Passos reais (pedómetro) a partir da magnitude da aceleração com gravidade.
 export class StepDetector {
-  constructor() { this.lp = 9.81; this.base = 9.81; this.high = false; this.last = -1e9; this.minInt = 280; this.th = 1.25; }
+  constructor() {
+    this.lp = 9.81; this.base = 9.81; this.high = false; this.last = -1e9; this.minInt = 280; this.th = 1.25;
+    this.peak = 0; this.trough = 0; this.range = 4; // amplitude da passada (m/s²), usada no comprimento do passo
+  }
   update(mag, tMs) {
     this.lp += 0.3 * (mag - this.lp);
     this.base += 0.02 * (this.lp - this.base);
     const d = this.lp - this.base;
-    if (!this.high && d > this.th && tMs - this.last > this.minInt) { this.high = true; this.last = tMs; return true; }
-    if (this.high && d < 0.25) this.high = false;
+    if (this.high) this.peak = Math.max(this.peak, d); else this.trough = Math.min(this.trough, d);
+    if (!this.high && d > this.th && tMs - this.last > this.minInt) {
+      this.high = true; this.last = tMs; this.peak = d; return true;
+    }
+    if (this.high && d < 0.25) {          // fim da fase alta: amplitude completa do ciclo anterior
+      this.high = false;
+      this.range += (clamp(this.peak - this.trough, 1, 14) - this.range) * 0.5;
+      this.trough = d;
+    }
     return false;
   }
+  // Comprimento do passo (fórmula de Weinberg): L = K · (amax − amin)^(1/4)
+  stepLength(K = 0.44) { return clamp(K * Math.pow(this.range, 0.25), 0.4, 0.9); }
+}
+
+// Converte passos discretos num andar contínuo: cada passo detectado acrescenta a sua distância
+// a um "orçamento" que é percorrido à cadência actual — sem solavancos e sem andar mais do que foi detectado.
+export class StepWalker {
+  constructor() { this.budget = 0; this.speed = 0; this.lastStep = 0; this.interval = 0.55; this.dirOff = 0; }
+  step(tMs, L, dirOff) {
+    const dt = (tMs - this.lastStep) / 1000;
+    if (this.lastStep && dt > 0.25 && dt < 1.5) this.interval += (dt - this.interval) * 0.5;
+    this.lastStep = tMs;
+    this.budget = Math.min(this.budget + L, 1.6 * L);
+    this.dirOff = dirOff;
+    this.speed = clamp((L / this.interval) * 1.15, 0.45, 2.6);
+  }
+  advance(dtS) {
+    if (this.budget <= 0) return 0;
+    const d = Math.min(this.budget, this.speed * dtS);
+    this.budget -= d;
+    return d;
+  }
+  get moving() { return this.budget > 0.005; }
 }
 
 

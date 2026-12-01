@@ -64,6 +64,20 @@ const deg = (r) => (r / D2R).toFixed(1) + '°';
   ok(c2 === 0, 'pedómetro: parado (só ruído) → 0 passos', String(c2));
 }
 
+// 7b: comprimento de passo adaptativo + andar contínuo
+{
+  const walk = (amp) => { const s = new StepDetector(); for (let i = 0; i < 625; i++) s.update(9.81 + amp * Math.sin(2 * Math.PI * 1.8 * i * 16 / 1000), i * 16); return s.stepLength(); };
+  const soft = walk(1.6), normal = walk(2.6), strong = walk(5);
+  ok(soft < normal && normal < strong && normal > 0.55 && normal < 0.8, 'comprimento do passo acompanha a intensidade da passada', `${soft.toFixed(2)} / ${normal.toFixed(2)} / ${strong.toFixed(2)} m`);
+  const { StepWalker } = await import('../src/motion.js');
+  const w = new StepWalker(); let dist = 0, maxJump = 0, t = 0, movingAfterStop = 0;
+  for (let k = 0; k < 10; k++) { w.step(t, 0.65, 0); for (let i = 0; i < 34; i++) { const d = w.advance(0.016); dist += d; maxJump = Math.max(maxJump, d); t += 16; } }
+  const stopT = t; for (let i = 0; i < 80; i++) { const d = w.advance(0.016); dist += d; if (d > 0) movingAfterStop = (t - stopT); t += 16; }
+  ok(Math.abs(dist - 6.5) < 0.05, 'andar contínuo: 10 passos de 0,65 m → 6,5 m (nada inventado)', dist.toFixed(2) + ' m');
+  ok(maxJump < 0.05, 'movimento suave: sem saltos por fotograma', (maxJump * 100).toFixed(1) + ' cm/fotograma');
+  ok(movingAfterStop < 600, 'pára pouco depois do último passo', movingAfterStop + ' ms');
+}
+
 // 8: odometria visual (fluxo óptico com compensação da rotação)
 {
   const W = 96, H = 72;
