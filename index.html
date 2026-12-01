@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0f1113">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="description" content="Visita virtual 3D interactiva de uma residência contemporânea — exterior, interiores e passeio em primeira pessoa.">
+<meta property="og:title" content="Residência Contemporânea — Visita Virtual 3D">
+<meta property="og:description" content="Entre na casa, explore cada divisão e veja a fachada em 3D, directamente no navegador.">
+<meta property="og:image" content="fachada.jpg">
+<title>Residência Contemporânea — Visita Virtual 3D</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f1113'/%3E%3Cpath d='M12 34 32 16l20 18v16H12z' fill='none' stroke='%23c9a46a' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app"></div>
+
+<div id="loader"><div class="ld-logo">RC</div><div class="ld-bar"><span id="ldp"></span></div><div class="ld-txt">A preparar a residência…</div></div>
+
+<!-- Ecrã inicial -->
+<section id="landing" class="hidden">
+  <div class="ln-card">
+    <div class="ln-kicker">Visita virtual · 3D interactivo</div>
+    <h1>Residência Contemporânea</h1>
+    <p>T3 com suíte · 12 × 14 m · 168 m² · garagem e jardim</p>
+    <div class="ln-btns">
+      <button class="btn gold" data-go="walk">Entrar na casa</button>
+      <button class="btn" data-go="exterior">Explorar exterior</button>
+      <button class="btn" data-go="tour">Visita virtual</button>
+    </div>
+    <div class="ln-hint" id="lnHint"></div>
+  </div>
+</section>
+
+<!-- Painel principal -->
+<aside id="panel" class="hidden">
+  <header>
+    <div class="brand"><span class="mark">RC</span><div><b>Residência Contemporânea</b><small>Projecto 3D interactivo</small></div></div>
+    <button class="icon only-mobile" id="closePanel" aria-label="Fechar">✕</button>
+  </header>
+  <div class="scroll">
+    <h3>Vistas</h3>
+    <div class="grid2">
+      <button class="chip" data-mode="exterior">Exterior</button>
+      <button class="chip" data-mode="interior">Interior (corte)</button>
+      <button class="chip" data-mode="top">Vista superior</button>
+      <button class="chip" data-mode="walk">Passeio 1.ª pessoa</button>
+      <button class="chip wide" data-mode="tour">▶ Visita virtual guiada</button>
+    </div>
+    <h3>Câmaras arquitectónicas</h3>
+    <div class="grid2" id="cams"></div>
+    <h3>Compartimentos</h3>
+    <div class="rooms" id="rooms"></div>
+    <h3>Iluminação</h3>
+    <label class="row">Hora do dia <output id="hourOut">15:00</output></label>
+    <input type="range" id="hour" min="6" max="21.5" step="0.25" value="15">
+    <label class="switch"><input type="checkbox" id="lightsIn"><span></span>Luzes interiores</label>
+    <label class="switch"><input type="checkbox" id="lightsOut"><span></span>Luzes exteriores</label>
+    <h3>Materiais e acabamentos</h3>
+    <label class="row">Pavimento social</label><select id="floorSel"></select>
+    <label class="row">Pintura interior</label><div class="swatches" id="wallSw"></div>
+    <label class="row">Cor de destaque da fachada</label><div class="swatches" id="accSw"></div>
+    <h3>Visualização</h3>
+    <label class="switch"><input type="checkbox" id="showWalls" checked><span></span>Paredes completas</label>
+    <label class="switch"><input type="checkbox" id="showRoof" checked><span></span>Cobertura e tectos</label>
+    <label class="switch"><input type="checkbox" id="showMap" checked><span></span>Mini-mapa</label>
+    <div class="grid2 mt">
+      <button class="chip" id="shot">Guardar imagem</button>
+      <a class="chip" href="apresentacao.html">QR Code</a>
+    </div>
+    <div id="vrSlot"></div>
+    <p class="note">Visualização de conceito. A construção requer projecto licenciado por arquitecto/engenheiro.</p>
+  </div>
+</aside>
+
+<button id="menuBtn" class="fab hidden" aria-label="Menu">☰</button>
+
+<!-- HUD -->
+<div id="roomTag" class="hidden"></div>
+<div id="toast"></div>
+<canvas id="minimap" class="hidden" width="300" height="400"></canvas>
+<div id="help" class="hidden"></div>
+<div id="cross" class="hidden"></div>
+
+<!-- Controlos tácteis -->
+<div id="touchUI" class="hidden">
+  <div id="joy"><div id="knob"></div></div>
+  <div class="tbtns">
+    <button id="tGyro" class="tb">Giroscópio</button>
+    <button id="tJump" class="tb">Saltar</button>
+    <button id="tHome" class="tb">Início</button>
+    <button id="tExit" class="tb">Sair</button>
+  </div>
+</div>
+
+<script src="app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+﻿{
+    "name":  "casa-3d",
+    "version":  "1.0.0",
+    "description":  "Visita virtual 3D interactiva de uma residência contemporânea (Three.js)",
+    "main":  "index.js",
+    "scripts":  {
+                    "build":  "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=app.js",
+                    "serve":  "node serve.mjs 5181",
+                    "qr":  "node qr.mjs"
+                },
+    "keywords":  [
+
+                 ],
+    "author":  "",
+    "license":  "ISC",
+    "type":  "commonjs",
+    "dependencies":  {
+                         "qrcode":  "^1.5.4",
+                         "three":  "^0.187.0"
+                     },
+    "devDependencies":  {
+                            "esbuild":  "^0.28.2"
+                        }
+}
