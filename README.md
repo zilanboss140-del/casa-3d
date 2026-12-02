@@ -34,7 +34,15 @@ Código: `src/house.js` (arquitectura, mobiliário e exterior), `src/materials.j
 
 Visualização de conceito: a construção requer projecto licenciado por arquitecto/engenheiro.
 
-## Comando por movimento (telemóvel → PC)
+## Comando por movimento — versão ONLINE (recomendada, sem programa no PC)
+1. No PC abra https://zilanboss140-del.github.io/casa-3d/ e carregue em **Comando por movimento** (aparece um QR).
+2. Leia o QR com o telemóvel e toque uma vez (câmara + sensores). O telemóvel mostra a casa e o PC acompanha.
+
+- A sala e a chave ficam guardadas no navegador do PC (o QR é sempre o mesmo nesse PC; "Gerar QR novo" troca-o) ou podem vir no link do PC (`#sala=…&chave=…`, que a página apaga da barra de endereços).
+- Transporte: canal directo WebRTC pelo Wi-Fi (poucos ms) e, como recurso, mensagens cifradas AES-256-GCM por dois servidores MQTT públicos (HiveMQ e Mosquitto, ~250 ms). A chave só existe no QR; sem ela não se lê nem se envia nada.
+- O PC envia a posição oficial 5×/s e o telemóvel corrige qualquer diferença; colisões iguais nos dois e sem ficar preso a móveis.
+
+## Comando por movimento — versão local (reserva)
 O telemóvel funciona como dispositivo de rastreamento e **também mostra a casa em 3D** (janela mágica): caminha fisicamente e a personagem acompanha no telemóvel e no monitor do PC, sempre na mesma posição. O hub arranca com o Windows (escondido) e abre a casa no PC sozinho quando o telemóvel se liga. Sem PC, o QR oferece "Ver a casa só no telemóvel". Diagnóstico gravado em `hub/logs`. Parar: `Parar-Comando.cmd`.
 
 1. No PC, abra **Casa 3D - Comando** (atalho no ambiente de trabalho, ou `Iniciar-Comando.cmd`).
