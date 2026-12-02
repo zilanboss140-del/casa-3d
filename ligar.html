@@ -23,7 +23,7 @@ button{margin-top:8px;padding:14px 22px;border-radius:999px;border:1px solid #c9
   <div class="sp"></div>
   <h1 id="t">A procurar o seu PC…</h1>
   <p id="m">Um momento.</p>
-  <button id="solo" class="hidden">Ver a casa só no telemóvel</button>
+  <button id="solo" class="hidden">Ver a casa só no telemóvel (sem o PC)</button>
 </div>
 <script>
 // QR permanente → descobre o endereço actual do PC (muda a cada arranque) e entra automaticamente.
@@ -50,7 +50,7 @@ async function find() {
   } catch (e) { /* tentar de novo */ }
   t.textContent = 'À espera do PC…';
   m.innerHTML = 'No computador, abra <b>Casa 3D – Comando</b>. Esta página liga-se sozinha quando o PC estiver pronto.';
-  if (tries >= 2) solo.classList.remove('hidden');
+  if (tries >= 4) solo.classList.remove('hidden');
   setTimeout(find, 4000);
 }
 solo.onclick = () => location.replace('comando.html#solo=1&key=' + encodeURIComponent(k));

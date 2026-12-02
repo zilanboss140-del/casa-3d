@@ -317,6 +317,10 @@ function jump() { if (player.pos.y < 0.01) player.vy = 3.6; }
 // ---------------- Comando por movimento (telemóvel) ----------------
 // o telemóvel também mostra a casa: mantê-lo na mesma posição quando o PC muda de divisão
 function syncPhone() { sendToPhone(['tp', { x: player.pos.x, z: player.pos.z, yaw: player.yaw }]); }
+// posição oficial para o telemóvel (5×/s) — corrige qualquer divergência
+setInterval(() => {
+  if (remote.linked && (state.mode === 'walk' || state.mode === 'tour')) sendToPhone(['pose', { x: Math.round(player.pos.x * 1000) / 1000, z: Math.round(player.pos.z * 1000) / 1000, yaw: Math.round(player.yaw * 1000) / 1000 }]);
+}, 200);
 function remoteActive() {
   return remote.linked && remote.enabled && remote.target && performance.now() - remote.lastMsgT < 1500 && !renderer.xr.isPresenting;
 }

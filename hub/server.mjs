@@ -244,8 +244,10 @@ httpsSrv.listen(HTTPS_PORT, '0.0.0.0', () => {
 setInterval(() => {
   const now = lanIPs();
   if (now.map((l) => l.ip).join() !== LAN.map((l) => l.ip).join()) {
-    LAN = now; log('Rede alterada: ' + (LAN[0]?.ip || 'sem rede') + ' — reinicie o hub se o telemóvel não ligar (certificado).');
+    const wasOffline = !LAN.length;
+    LAN = now; log('Rede alterada: ' + (LAN[0]?.ip || 'sem rede'));
     broadcastDisplays(['session', sessionInfo()]);
+    if (LAN.length && (wasOffline || !tunnelUrl)) setTimeout(() => restartTunnel('a rede voltou'), 3000);
   }
 }, 10000);
 
@@ -260,22 +262,53 @@ function findCloudflared() {
   try { for (const d of fs.readdirSync(pk)) if (/cloudflared/i.test(d)) { const f = path.join(pk, d, 'cloudflared.exe'); if (fs.existsSync(f)) return f; } } catch { /* */ }
   return 'cloudflared';
 }
-function startTunnel(attempt = 0) {
-  if (process.argv.includes('--no-tunnel')) return;
+let tunnelProc = null, tunnelAttempt = 0, tunnelFails = 0, tunnelStarting = false;
+function startTunnel() {
+  if (process.argv.includes('--no-tunnel') || tunnelStarting) return;
+  tunnelStarting = true;
   const cf = spawn(findCloudflared(), ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${HTTP_PORT}`], { windowsHide: true });
+  tunnelProc = cf;
   const onData = (d) => {
     const m = d.toString().match(/https:\/\/([a-z0-9-]+\.trycloudflare\.com)/);
-    if (m && tunnelUrl !== m[1]) { tunnelUrl = m[1]; log(`Túnel HTTPS activo: https://${tunnelUrl}/comando.html`); broadcastDisplays(['session', sessionInfo()]); publishAddress(); }
+    if (m && tunnelUrl !== m[1] && tunnelProc === cf) {
+      tunnelUrl = m[1]; tunnelAttempt = 0; tunnelFails = 0; tunnelStarting = false;
+      log(`Túnel HTTPS activo: https://${tunnelUrl}/comando.html`);
+      broadcastDisplays(['session', sessionInfo()]); publishAddress();
+    }
   };
   cf.stdout.on('data', onData); cf.stderr.on('data', onData);
   cf.on('error', () => log('cloudflared não encontrado — a usar só a rede local (aceite o aviso de certificado no telemóvel).'));
   cf.on('exit', () => {
-    tunnelUrl = null; broadcastDisplays(['session', sessionInfo()]);
-    setTimeout(() => startTunnel(attempt + 1), Math.min(60000, 3000 * (attempt + 1))); // tentar sempre (Internet pode voltar)
+    if (tunnelProc !== cf) return;          // processo antigo (já substituído)
+    tunnelUrl = null; tunnelProc = null; tunnelStarting = false; broadcastDisplays(['session', sessionInfo()]);
+    tunnelAttempt++;
+    setTimeout(startTunnel, Math.min(60000, 3000 * tunnelAttempt)); // tentar sempre (Internet pode voltar)
   });
-  process.on('exit', () => cf.kill());
 }
-// limpar túneis órfãos de execuções anteriores antes de abrir um novo
+// recriar o túnel (morreu, rede caiu/voltou): matar o processo actual — o 'exit' arranca um novo
+function restartTunnel(why) {
+  log(`A recriar o túnel (${why})…`);
+  const old = tunnelProc;
+  tunnelUrl = null; tunnelProc = null; tunnelStarting = false; tunnelFails = 0;
+  broadcastDisplays(['session', sessionInfo()]);
+  try { old?.kill(); } catch { /* */ }
+  setTimeout(startTunnel, 1500);
+}
+// Verificação de saúde: o túnel pode "morrer" sem o processo terminar (ex.: queda de rede) — o endereço deixa de
+// existir e o telemóvel não encontra o PC. Testar o próprio endereço público a cada 20 s.
+setInterval(async () => {
+  if (!tunnelUrl || process.argv.includes('--no-tunnel')) return;
+  try {
+    const r = await fetch(`https://${tunnelUrl}/api/hub`, { signal: AbortSignal.timeout(8000), cache: 'no-store' });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    tunnelFails = 0;
+  } catch (e) {
+    tunnelFails++;
+    log(`Túnel não responde (${tunnelFails}/2): ${e.message}`);
+    if (tunnelFails >= 2) restartTunnel('endereço público inacessível');
+  }
+}, 20000);
+process.on('exit', () => { try { tunnelProc?.kill(); } catch { /* */ } });// limpar túneis órfãos de execuções anteriores antes de abrir um novo
 // (só depois de este processo ter ficado com a porta — se já houver outro hub, este sai sem tocar em nada)
 httpSrv.once('listening', () => exec(`powershell -NoProfile -ExecutionPolicy Bypass -File "${path.join(HERE, 'limpar.ps1')}" -Port ${HTTP_PORT}`, { windowsHide: true }, () => startTunnel()));
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => process.exit(0));

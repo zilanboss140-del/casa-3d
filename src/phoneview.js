@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { createMaterials, setAnisotropy } from './materials.js';
 import { buildHouse, ROOMS, toW, LOT } from './house.js';
-import { rotY } from './motion.js';
+import { rotY, wrap } from './motion.js';
 
 export function createPhoneView(container) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -51,7 +51,7 @@ export function createPhoneView(container) {
   const hall = ROOMS.find((r) => r.id === 'hall');
   const [sx, sz] = toW(...hall.spawn);
   const P = { x: sx, z: sz, yaw: 0, pitch: 0, eye: 1.62, bob: 0 };
-  const st = { cal: null, baseYaw: 0, last: null, pending: [0, 0], bumped: 0 };
+  const st = { cal: null, baseYaw: 0, last: null, pending: [0, 0], bumped: 0, lastMoveT: 0, corr: null };
   const R = 0.24;
   const collides = (x, z) => {
     for (const c of house.colliders) {
@@ -90,6 +90,13 @@ export function createPhoneView(container) {
         const now = performance.now(); if (now - st.bumped > 500) { st.bumped = now; navigator.vibrate?.(30); }
       }
       P.bob += L * 9;
+      if (L > 0.002) { st.lastMoveT = performance.now(); st.corr = null; }
+    }
+    // correcção suave para a posição oficial do PC (só com a pessoa parada → sem puxões a andar)
+    if (st.corr) {
+      const k = 1 - Math.exp(-dt / 0.25);
+      P.x += (st.corr.x - P.x) * k; P.z += (st.corr.z - P.z) * k;
+      if (Math.hypot(st.corr.x - P.x, st.corr.z - P.z) < 0.02) st.corr = null;
     }
     P.eye = 1.62 + (track.mode === 'xr' ? THREE.MathUtils.clamp(track.y, -0.7, 0.25) : 0);
   }
@@ -108,5 +115,16 @@ export function createPhoneView(container) {
     P.x = x; P.z = z; P.yaw = yaw; st.pending = [0, 0];
     if (track) st.baseYaw = yaw - track.yaw;
   }
-  return { render, teleport, el: renderer.domElement, P };
+  // Posição oficial do PC (5×/s): o telemóvel nunca fica dessincronizado.
+  //  > 1,5 m → salta (ex.: PC mudou de divisão); 0,25–1,5 m → corrige suavemente quando a pessoa pára;
+  //  rotação > 15° → realinha (a andar só se for > 45°, para não lutar com a latência).
+  function correct(x, z, yaw) {
+    const d = Math.hypot(x - P.x, z - P.z), dy = wrap(yaw - P.yaw);
+    const still = performance.now() - st.lastMoveT > 500;
+    if (d > 1.5) { P.x = x; P.z = z; st.pending = [0, 0]; st.corr = null; }
+    else if (d > 0.25 && still) st.corr = { x, z };
+    if (Math.abs(dy) > 0.26 && (still || Math.abs(dy) > 0.8)) { st.baseYaw += dy; P.yaw += dy; }
+    return d;
+  }
+  return { render, teleport, correct, el: renderer.domElement, P };
 }

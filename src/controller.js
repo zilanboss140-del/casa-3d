@@ -46,7 +46,7 @@ function setStatus(kind, txt) { $('dot').className = 'dot ' + kind; $('status').
 function statusLinked() { setStatus('ok', openDCs() ? 'PC ligado · Wi-Fi directo' : 'PC ligado · Internet'); }
 function connect() {
   if (stopped) return;
-  if (SOLO) { setStatus('wait', 'Só no telemóvel (PC desligado)'); return; }
+  if (SOLO) { setStatus('wait', 'Só no telemóvel — à procura do PC…'); findPC(); return; }
   if (!sid && !key) { setStatus('bad', 'Abra esta página pelo QR Code do PC'); return; }
   const token = localStorage.getItem(TK);
   const q = new URLSearchParams({ role: 'controller', sid: sid || '' });
@@ -74,6 +74,7 @@ function onMsg(m, via) {
     statusLinked(); recal(); // o PC realinha a personagem
   } else if (m[0] === 'pong') { const r = performance.now() - m[1]; rtt = rtt == null ? r : rtt + (r - rtt) * 0.3; }
   else if (m[0] === 'bump') navigator.vibrate?.(35);
+  else if (m[0] === 'pose') { if (tracking) view.correct(m[1].x, m[1].z, m[1].yaw); }
   else if (m[0] === 'tp') view.teleport(m[1].x, m[1].z, m[1].yaw, tracking ? track : null); // o PC mudou de divisão
   else if (m[0] === 'displays') { displayCount = m[1]; if (linked) statusLinked(); }
   else if (m[0] === 'rtc-hello' && via === 'ws') startRTC(m[1]);
@@ -98,6 +99,28 @@ setInterval(() => {
   sendWS(m);
 }, 700);
 addEventListener('pagehide', () => { try { ws?.close(1000); for (const p of peers.values()) p.pc.close(); } catch { /* */ } });
+
+// Modo "só telemóvel": continuar a procurar o PC e ligar-se automaticamente quando aparecer
+async function findPC() {
+  const API = 'https://api.github.com/repos/zilanboss140-del/casa-3d/contents/ligacao.json?ref=hub';
+  let url = null, lastApi = 0;
+  const tick = async () => {
+    try {
+      if (!url || Date.now() - lastApi > 30000) {
+        lastApi = Date.now();
+        const r = await fetch(API + '&n=' + Date.now(), { headers: { Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+        if (r.ok) url = (await r.json()).url;
+      }
+      if (url && key && await fetch(url + '/api/hub', { cache: 'no-store' }).then((x) => x.ok).catch(() => false)) {
+        setAlert('PC encontrado — a ligar…');
+        setTimeout(() => location.replace(url + '/comando.html#key=' + encodeURIComponent(key)), 1200);
+        return;
+      }
+    } catch { /* */ }
+    setTimeout(tick, 6000);
+  };
+  tick();
+}
 
 // ---------------- Canais directos WebRTC (um por ecrã do PC) ----------------
 const peers = new Map();
