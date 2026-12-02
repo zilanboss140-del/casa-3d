@@ -3,7 +3,7 @@
 //  Modo 'vio' → sem WebXR (ex.: iPhone): passos (acelerómetro, limiar adaptativo) + direcção do passo pelo fluxo
 //               óptico da câmara (rotação compensada pelo giroscópio) + rotação pelos sensores de orientação.
 // Transporte: WebSocket (controlo + recurso) e canal directo WebRTC pelo Wi-Fi para cada ecrã do PC.
-import { OrientationTracker, OneEuro, StepDetector, StepWalker, FlowEstimator, stepDirection, DIR_OFFSET,
+import { OrientationTracker, OneEuro, StepDetector, StepWalker, FlowEstimator, classifyStep, DirectionTracker, DIR_OFFSET,
   yawPitchFromQuat, rotY, wrap, D2R } from './motion.js';
 import { createPhoneView } from './phoneview.js';
 import { OnlineLink, validRoom } from './online.js';
@@ -193,7 +193,9 @@ const r4 = (v) => Math.round(v * 10000) / 10000;
 function emit(now) {
   if (calPending) { calPending = false; track.calYaw = track.yaw; }
   sendPose(['t', { m: track.mode, x: r4(track.x), y: r4(track.y), z: r4(track.z), yaw: r4(track.yaw), pitch: r4(track.pitch), v: r4(track.v),
-    q: track.q, c: track.cal, cy: r4(track.calYaw), s: ++seq, ts: Math.round(now * 10) / 10, n: track.steps, l: rtt == null ? null : Math.round(rtt) }]);
+    q: track.q, c: track.cal, cy: r4(track.calYaw), s: ++seq, ts: Math.round(now * 10) / 10, n: track.steps, l: rtt == null ? null : Math.round(rtt),
+    // posição da personagem calculada no telemóvel (já com colisões): é a referência — o PC só a espelha
+    cp: [r4(view.P.x), r4(view.P.z), r4(view.P.yaw), r4(view.P.pitch), r4(view.P.eye)] }]);
   sentCount++;
   if (now - lastUI > 200) { lastUI = now; ui(); }
 }
@@ -284,7 +286,9 @@ async function startVIO(perms) {
   const walker = new StepWalker();
   let rot = { yaw: 0, pitch: 0 }, lastMotion = 0, yawRate = 0, gotOri = false, gotMot = false, lastOriEmit = 0;
   const flowWin = [];  // resultados recentes do fluxo óptico
-  let lowSince = 0, nonFwd = null;
+  let lowSince = 0, lastStepAt = 0;
+  const dirs = new DirectionTracker();
+  window.__flow = (r) => flowWin.push({ ...r, t: performance.now() });   // testes: injectar resultados da câmara
   tracking = true;
 
   addEventListener('deviceorientation', (e) => {
@@ -302,25 +306,14 @@ async function startVIO(perms) {
     yawRate += (Math.abs(rr.gamma || 0) - yawRate) * 0.25;        // média curta: ignora solavancos do passo
     const g = e.accelerationIncludingGravity;
     if (g && g.x != null && steps.update(Math.hypot(g.x, g.y, g.z), now) && yawRate < 110) { // a rodar no lugar ≠ passo
-      const recent = flowWin.filter((r) => now - r.t < 700);
-      const w = recent.reduce((s, r) => s + r.conf, 0);
-      const acc = w > 0 ? {
-        conf: w / Math.max(1, recent.length),
-        div: recent.reduce((s, r) => s + r.div * r.conf, 0) / w,
-        tx: recent.reduce((s, r) => s + r.tx * r.conf, 0) / w,
-      } : null;
-      track.flow = acc ? acc.conf : 0;
-      // Direcção do passo: 'em frente' por defeito; trás/lateral só quando DOIS passos seguidos o confirmam
-      // (um passo mal classificado pela câmara não pode fazer a personagem recuar).
-      const raw = stepDirection(acc);
-      let dir;
-      if (!raw) { dir = 'fwd'; track.q = stream ? 'low' : 'ok'; if (stream) lowSince ||= now; }
-      else {
-        track.q = 'ok'; lowSince = 0;
-        if (raw === 'fwd') { dir = 'fwd'; nonFwd = null; }
-        else if (nonFwd === raw) dir = raw;
-        else { nonFwd = raw; dir = null; }       // 1.º indício: não mover ainda
-      }
+      // todas as estimativas de fluxo desde o passo anterior (entre 0,3 e 0,9 s)
+      const since = Math.min(900, Math.max(300, now - lastStepAt)); lastStepAt = now;
+      const cls = classifyStep(flowWin.filter((r) => now - r.t < since));
+      track.flow = cls.conf;
+      // Sentido do passo: inércia (passos ambíguos continuam o sentido actual) + 2 passos para mudar de sentido
+      const raw = cls.raw;
+      if (!raw && stream && cls.conf < 0.2) { track.q = 'low'; lowSince ||= now; } else { track.q = 'ok'; lowSince = 0; }
+      const dir = dirs.decide(raw, now);
       track.dir = dir || ('?' + raw); track.steps++;
       if (dir) walker.step(now, steps.stepLength(), DIR_OFFSET[dir]);
       flashStep(); navigator.vibrate?.(8);
@@ -395,6 +388,8 @@ $('start').addEventListener('click', begin);
 })();
 viewLoop();
 connect();
+// outro QR/link aberto neste separador (só muda o '#', o navegador não recarrega): recomeçar com a sala nova
+addEventListener('hashchange', () => { if (/sala=|key=|sid=/.test(location.hash)) location.reload(); });
 if (!window.isSecureContext) $('startMsg').textContent = 'Esta página precisa de HTTPS para aceder aos sensores.';
 window.__track = track; window.__emit = emit; window.__rtc = () => ({ open: openDCs(), peers: peers.size, displayCount, rtt });
 window.__view = view;

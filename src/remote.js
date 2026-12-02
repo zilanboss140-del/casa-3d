@@ -52,6 +52,7 @@ function onSample(s, via) {
   remote.last = { x: s.x, z: s.z };
   remote.arrivedAt = now;
   remote.target = { yaw: s.yaw, pitch: s.pitch, y: s.y, v: s.v, q: s.q, m: s.m, x: s.x, z: s.z };
+  remote.cp = Array.isArray(s.cp) ? s.cp : null;     // pose da personagem calculada no telemóvel (referência)
 }
 setInterval(() => { remote.hz = remote.count; remote.count = 0; }, 1000);
 
@@ -188,6 +189,12 @@ async function startOnlinePC(ui) {
   uiRef = ui; remote.online = true;
   ui.onHub(true);
   startLink(loadRoom());
+  // link do PC colado num separador já aberto: o navegador não recarrega (só muda o '#') → aplicar a sala nova
+  addEventListener('hashchange', () => {
+    if (!/sala=/.test(location.hash)) return;
+    const r = loadRoom();
+    if (r.sala !== remote.room?.sala || r.chave !== remote.room?.chave) startLink(r);
+  });
   clearInterval(helloTimer);
   helloTimer = setInterval(() => {
     link?.send(['pc-hello', link.id]);

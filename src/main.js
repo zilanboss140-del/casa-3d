@@ -264,7 +264,8 @@ function updatePlayer(dt) {
   const xr = renderer.xr.isPresenting;
   // orientação
   const remoteOn = remoteActive();
-  if (remoteOn) applyRemoteLook(dt);
+  const mirror = remoteOn && !!remote.cp;            // telemóvel é a referência: o PC espelha a pose dele
+  if (remoteOn && !mirror) applyRemoteLook(dt);
   if (gyro.on && gyro.has && !xr && !remoteOn) {
     const q = gyroQuat();
     if (gyro.needCal) { geul.setFromQuaternion(q, 'YXZ'); gyro.offset = gyro.calYaw - geul.y; gyro.needCal = false; }
@@ -302,8 +303,9 @@ function updatePlayer(dt) {
     if (!blockedAt(player.pos.x, player.pos.z + dz)) player.pos.z += dz;
     player.bob += dt * speed * 6;
     if (state.mode === 'tour') setMode('walk');
+    if (remoteOn) { pcMovedAt = performance.now(); if (pcMovedAt - lastSyncT > 120) { lastSyncT = pcMovedAt; syncPhone(); } } // teclado no PC com o telemóvel ligado
   }
-  if (remoteOn) applyRemoteMove(dt);
+  if (mirror) applyRemoteMirror(dt); else if (remoteOn) applyRemoteMove(dt);
   player.pos.x = THREE.MathUtils.clamp(player.pos.x, -30, 40);
   player.pos.z = THREE.MathUtils.clamp(player.pos.z, -25, 22);
   // salto e gravidade
@@ -319,10 +321,18 @@ function jump() { if (player.pos.y < 0.01) player.vy = 3.6; }
 // ---------------- Comando por movimento (telemóvel) ----------------
 // o telemóvel também mostra a casa: mantê-lo na mesma posição quando o PC muda de divisão
 function syncPhone() { sendToPhone(['tp', { x: player.pos.x, z: player.pos.z, yaw: player.yaw }]); }
-// posição oficial para o telemóvel (5×/s) — corrige qualquer divergência
-setInterval(() => {
-  if (remote.linked && (state.mode === 'walk' || state.mode === 'tour')) sendToPhone(['pose', { x: Math.round(player.pos.x * 1000) / 1000, z: Math.round(player.pos.z * 1000) / 1000, yaw: Math.round(player.yaw * 1000) / 1000 }]);
-}, 200);
+// O PC espelha a personagem do telemóvel (que já aplicou colisões). Não depende de o PC estar visível nem do seu ritmo:
+// se a janela do PC ficar em segundo plano, ao voltar salta para a posição actual — e nunca puxa o telemóvel para trás.
+let pcMovedAt = 0, lastSyncT = 0;
+function applyRemoteMirror(dt) {
+  if (performance.now() - pcMovedAt < 400) return;            // o utilizador do PC está a mexer com o teclado
+  const c = remote.cp, dx = c[0] - player.pos.x, dz = c[1] - player.pos.z, d = Math.hypot(dx, dz);
+  if (d > 3) { player.pos.x = c[0]; player.pos.z = c[1]; }
+  else { const k = 1 - Math.exp(-dt / 0.05); player.pos.x += dx * k; player.pos.z += dz * k; player.bob += d * k * 40; }
+  const ky = 1 - Math.exp(-dt / 0.03);
+  player.yaw = angLerp(player.yaw, c[2], ky);
+  player.pitch += (THREE.MathUtils.clamp(c[3], -1.3, 1.3) - player.pitch) * ky;
+}
 function remoteActive() {
   return remote.linked && remote.enabled && remote.target && performance.now() - remote.lastMsgT < 1500 && !renderer.xr.isPresenting;
 }

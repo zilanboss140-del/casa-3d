@@ -125,6 +125,27 @@ const deg = (r) => (r / D2R).toFixed(1) + '°';
   ok(stepDirection(r) === null, 'parede lisa (sem textura) → direcção não inventada', `conf=${r.conf}`);
 }
 
+// 8b: sentido do andar com a câmara — frente/trás e inércia
+{
+  const { classifyStep, DirectionTracker } = await import('../src/motion.js');
+  const win = (div, tx, conf = 0.8, n = 6) => Array.from({ length: n }, () => ({ div, tx, conf }));
+  ok(classifyStep(win(0.025, 0)).raw === 'fwd', 'expansão fraca (andar normal) → em frente');
+  ok(classifyStep(win(-0.025, 0)).raw === 'back', 'contracção fraca (andar para trás) → para trás');
+  ok(classifyStep(win(0.025, 0.6)).raw === 'fwd', 'balanço lateral da mão não estraga a frente');
+  ok(classifyStep(win(0, -2.0)).raw === 'right', 'deslize lateral forte → lado');
+  ok(classifyStep(win(0.03, 0, 0.1)).raw === null, 'imagem sem qualidade → sem decisão');
+  // andar para trás: 1.º passo confirma, a seguir passos ambíguos CONTINUAM para trás (antes viravam "frente")
+  const d = new DirectionTracker(); let t = 0; const seq = [];
+  for (const raw of ['back', 'back', null, null, 'back', null]) seq.push(d.decide(raw, (t += 550)));
+  ok(JSON.stringify(seq) === JSON.stringify([null, 'back', 'back', 'back', 'back', 'back']), 'andar para trás: confirma no 2.º passo e mantém-se com passos ambíguos', seq.join(','));
+  // andar em frente com um passo mal lido como "trás": não recua (só pausa esse passo)
+  const f = new DirectionTracker(); t = 0; const s2 = [];
+  for (const raw of ['fwd', null, 'back', 'fwd', null]) s2.push(f.decide(raw, (t += 550)));
+  ok(!s2.includes('back') && s2.filter((x) => x === 'fwd').length >= 3, 'a andar em frente, um passo mal lido não faz recuar', s2.join(','));
+  // parar e recomeçar a andar em frente depois de ter andado para trás
+  t += 3000; ok(d.decide(null, t) === 'fwd', 'depois de parar, recomeça em frente');
+}
+
 // 9: colisões — nunca ficar preso encostado a um móvel
 {
   const { moveBlocked } = await import('../src/house.js');

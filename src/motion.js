@@ -250,3 +250,36 @@ export function stepDirection(acc, radius = 28) {
   return lat > 0 ? 'right' : 'left';
 }
 export const DIR_OFFSET = { fwd: 0, back: Math.PI, left: Math.PI / 2, right: -Math.PI / 2 };
+// Classificação de um passo a partir de TODAS as estimativas de fluxo desde o passo anterior.
+// Frente/trás usa a expansão/contracção da imagem (sinal robusto: não depende da rotação nem do balanço da mão);
+// lateral exige evidência muito mais forte (o deslize lateral é facilmente contaminado pela rotação residual).
+export function classifyStep(win) {
+  const good = win.filter((r) => r.conf >= 0.2);
+  const w = good.reduce((s, r) => s + r.conf, 0);
+  if (w < 0.6) return { raw: null, conf: good.length ? w / good.length : 0 };
+  const div = good.reduce((s, r) => s + r.div * r.conf, 0) / w;
+  const tx = good.reduce((s, r) => s + r.tx * r.conf, 0) / w;
+  const fwd = div * 28, lat = -tx;
+  let raw = null;
+  if (Math.abs(lat) > 1.2 && Math.abs(lat) > 2.2 * Math.abs(fwd)) raw = lat > 0 ? 'right' : 'left';
+  else if (Math.abs(fwd) > 0.35) raw = fwd > 0 ? 'fwd' : 'back';
+  return { raw, conf: w / good.length, fwd, lat };
+}
+
+// Sentido do andar com inércia: passos ambíguos continuam o sentido actual (andar para trás não vira "frente"
+// num passo com pouca imagem); mudar de sentido exige 2 passos a confirmar (até lá, o passo não move).
+export class DirectionTracker {
+  constructor() { this.cur = null; this.t = -1e9; this.cand = null; this.miss = 0; }
+  decide(raw, tMs) {
+    if (tMs - this.t > 1800) { this.cur = null; this.cand = null; this.miss = 0; } // parou: recomeça
+    this.t = tMs;
+    const cur = this.cur || 'fwd';
+    if (!raw) {
+      if (this.cand && ++this.miss < 2) return null;          // à espera de confirmar uma mudança
+      this.cand = null; this.miss = 0; this.cur = cur; return cur;
+    }
+    if (raw === cur) { this.cur = cur; this.cand = null; this.miss = 0; return cur; }
+    if (this.cand === raw) { this.cur = raw; this.cand = null; this.miss = 0; return raw; }
+    this.cand = raw; this.miss = 0; return null;
+  }
+}
