@@ -164,7 +164,7 @@ function emit(now) {
 setInterval(() => {
   hz = sentCount; sentCount = 0; sensorHz = sensorCount; sensorCount = 0;
   // diagnóstico para o PC (registo e painel): permite perceber à distância porque algo não mexe
-  if (tracking) sendWS(['stat', { m: track.mode, hz, sensorHz, steps: track.steps, q: track.q, dir: track.dir, flow: Math.round(track.flow * 100) / 100,
+  if (tracking) sendWS(['stat', { m: track.mode, hz, sensorHz, steps: track.steps, q: track.q, dir: track.dir, flow: Math.round(track.flow * 100) / 100, cam: track.camFps ?? null,
     x: r4(track.x), z: r4(track.z), yaw: Math.round(track.yaw / D2R), dc: openDCs(), rtt: rtt == null ? null : Math.round(rtt), ua: navigator.userAgent.slice(0, 80) }]);
 }, 2000);
 
@@ -248,7 +248,7 @@ async function startVIO(perms) {
   const walker = new StepWalker();
   let rot = { yaw: 0, pitch: 0 }, lastMotion = 0, yawRate = 0, gotOri = false, gotMot = false, lastOriEmit = 0;
   const flowWin = [];  // resultados recentes do fluxo óptico
-  let lowSince = 0;
+  let lowSince = 0, nonFwd = null;
   tracking = true;
 
   addEventListener('deviceorientation', (e) => {
@@ -274,10 +274,19 @@ async function startVIO(perms) {
         tx: recent.reduce((s, r) => s + r.tx * r.conf, 0) / w,
       } : null;
       track.flow = acc ? acc.conf : 0;
-      let dir = stepDirection(acc);
-      if (!dir) { dir = 'fwd'; track.q = stream ? 'low' : 'ok'; if (stream) lowSince ||= now; } else { track.q = 'ok'; lowSince = 0; }
-      track.dir = dir; track.steps++;
-      walker.step(now, steps.stepLength(), DIR_OFFSET[dir]);
+      // Direcção do passo: 'em frente' por defeito; trás/lateral só quando DOIS passos seguidos o confirmam
+      // (um passo mal classificado pela câmara não pode fazer a personagem recuar).
+      const raw = stepDirection(acc);
+      let dir;
+      if (!raw) { dir = 'fwd'; track.q = stream ? 'low' : 'ok'; if (stream) lowSince ||= now; }
+      else {
+        track.q = 'ok'; lowSince = 0;
+        if (raw === 'fwd') { dir = 'fwd'; nonFwd = null; }
+        else if (nonFwd === raw) dir = raw;
+        else { nonFwd = raw; dir = null; }       // 1.º indício: não mover ainda
+      }
+      track.dir = dir || ('?' + raw); track.steps++;
+      if (dir) walker.step(now, steps.stepLength(), DIR_OFFSET[dir]);
       flashStep(); navigator.vibrate?.(8);
     }
     // andar contínuo: percorre a distância dos passos detectados à cadência actual
@@ -295,11 +304,14 @@ async function startVIO(perms) {
     const cv = document.createElement('canvas'); cv.width = W; cv.height = Hh;
     const cx = cv.getContext('2d', { willReadFrequently: true });
     const ring = [];
-    let lastFrame = 0;
+    let lastFrame = 0, lastVT = -1, camFrames = 0;
+    setInterval(() => { track.camFps = camFrames; camFrames = 0; }, 1000);
     const loop = () => {
       requestAnimationFrame(loop);
       const now = performance.now();
       if (now - lastFrame < 30) return; lastFrame = now;
+      if (video.currentTime === lastVT) return;      // sem imagem nova da câmara
+      lastVT = video.currentTime; camFrames++;
       cx.drawImage(video, 0, 0, W, Hh);
       const px = cx.getImageData(0, 0, W, Hh).data, gray = new Uint8Array(W * Hh);
       for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 77 + px[i * 4 + 1] * 150 + px[i * 4 + 2] * 29) >> 8;

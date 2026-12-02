@@ -209,7 +209,7 @@ const log = (m) => {
 let lastAutoOpen = 0, lastStatLog = 0;
 function logStat(s) {
   if (Date.now() - lastStatLog < 10000) return; lastStatLog = Date.now();
-  log(`Estado do telemóvel: modo=${s.m} sensores=${s.sensorHz}Hz envio=${s.hz}Hz passos=${s.steps} últimaDir=${s.dir || '-'} qualidade=${s.q} fluxo=${s.flow} pos=(${s.x},${s.z}) rot=${s.yaw}° canaisDirectos=${s.dc} rtt=${s.rtt}ms ecrãs=${displays.size} · ${s.ua}`);
+  log(`Estado do telemóvel: modo=${s.m} sensores=${s.sensorHz}Hz envio=${s.hz}Hz passos=${s.steps} últimaDir=${s.dir || '-'} qualidade=${s.q} fluxo=${s.flow} câmara=${s.cam ?? "-"}fps pos=(${s.x},${s.z}) rot=${s.yaw}° canaisDirectos=${s.dc} rtt=${s.rtt}ms ecrãs=${displays.size} · ${s.ua}`);
 }
 
 // ---------- Arranque ----------
