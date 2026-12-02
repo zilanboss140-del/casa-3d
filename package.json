@@ -1,10 +1,10 @@
 {
     "name":  "casa-3d",
     "version":  "1.0.0",
-    "description":  "Visita virtual 3D interactiva de uma residÃƒÆ’Ã‚Âªncia contemporÃƒÆ’Ã‚Â¢nea (Three.js)",
+    "description":  "Visita virtual 3D interactiva de uma residÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Âªncia contemporÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢nea (Three.js)",
     "main":  "index.js",
     "scripts":  {
-                    "build":  "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=app.js \u0026\u0026 esbuild src/controller.js --bundle --minify --format=esm --target=es2020 --outfile=comando.js",
+                    "build":  "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=app.js \u0026\u0026 esbuild src/controller.js --bundle --minify --format=esm --target=es2020 --outfile=comando.js \u0026\u0026 node stamp.mjs",
                     "serve":  "node serve.mjs 5181",
                     "qr":  "node qr.mjs",
                     "comando":  "node hub/server.mjs --open",
