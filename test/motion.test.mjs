@@ -125,5 +125,17 @@ const deg = (r) => (r / D2R).toFixed(1) + '°';
   ok(stepDirection(r) === null, 'parede lisa (sem textura) → direcção não inventada', `conf=${r.conf}`);
 }
 
+// 9: colisões — nunca ficar preso encostado a um móvel
+{
+  const { moveBlocked } = await import('../src/house.js');
+  const box = [{ minX: 0, maxX: 1, minZ: 0, maxZ: 1 }], r = 0.24;
+  ok(moveBlocked(box, 1.5, 0.5, 1.1, 0.5, r), 'andar contra o móvel é bloqueado');
+  ok(!moveBlocked(box, 1.5, 0.5, 1.3, 0.5, r), 'aproximar sem tocar é permitido');
+  // encostado com 1 cm de sobreposição (o caso real que prendia a personagem no corredor)
+  ok(!moveBlocked(box, 1.23, 0.5, 1.23, 0.2, r), 'encostado: deslizar ao longo do móvel é permitido');
+  ok(!moveBlocked(box, 1.23, 0.5, 1.4, 0.5, r), 'encostado: afastar-se é permitido');
+  ok(moveBlocked(box, 1.23, 0.5, 1.15, 0.5, r), 'encostado: entrar mais no móvel continua bloqueado');
+}
+
 console.log(`\n${n - fails}/${n} testes passaram`);
 process.exit(fails ? 1 : 0);

@@ -6,6 +6,7 @@
 import { OrientationTracker, OneEuro, StepDetector, StepWalker, FlowEstimator, stepDirection, DIR_OFFSET,
   yawPitchFromQuat, rotY, wrap, D2R } from './motion.js';
 import { createPhoneView } from './phoneview.js';
+import { OnlineLink, validRoom } from './online.js';
 
 const $ = (id) => document.getElementById(id);
 const hash = new URLSearchParams(location.hash.slice(1));
@@ -13,6 +14,8 @@ const sid = hash.get('sid');
 let code = hash.get('code');
 const key = hash.get('key');                // QR permanente
 const SOLO = hash.has('solo');              // só no telemóvel (sem PC)
+const ROOM = { sala: hash.get('sala'), chave: hash.get('chave') };
+const ONLINE = validRoom(ROOM);             // versão online: sala + chave do QR (sem programa no PC)
 const TK = 'casa3d-token-' + location.host;
 const FIXED = 'https://zilanboss140-del.github.io/casa-3d/ligar.html';
 let downSince = 0;
@@ -46,6 +49,7 @@ function setStatus(kind, txt) { $('dot').className = 'dot ' + kind; $('status').
 function statusLinked() { setStatus('ok', openDCs() ? 'PC ligado · Wi-Fi directo' : 'PC ligado · Internet'); }
 function connect() {
   if (stopped) return;
+  if (ONLINE) { startOnline(); return; }
   if (SOLO) { setStatus('wait', 'Só no telemóvel — à procura do PC…'); findPC(); return; }
   if (!sid && !key) { setStatus('bad', 'Abra esta página pelo QR Code do PC'); return; }
   const token = localStorage.getItem(TK);
@@ -77,10 +81,15 @@ function onMsg(m, via) {
   else if (m[0] === 'pose') { if (tracking) view.correct(m[1].x, m[1].z, m[1].yaw); }
   else if (m[0] === 'tp') view.teleport(m[1].x, m[1].z, m[1].yaw, tracking ? track : null); // o PC mudou de divisão
   else if (m[0] === 'displays') { displayCount = m[1]; if (linked) statusLinked(); }
-  else if (m[0] === 'rtc-hello' && via === 'ws') startRTC(m[1]);
-  else if (m[0] === 'rtc' && via === 'ws') onRTC(m[1]);
+  else if (m[0] === 'rtc-hello' && via !== 'dc') startRTC(m[1]);
+  else if (m[0] === 'rtc' && via !== 'dc') onRTC(m[1]);
 }
 function sendWS(msg) {
+  if (ONLINE) {                               // versão online: mensagens cifradas pelos servidores públicos
+    if (!link) return false;
+    const m = typeof msg === 'string' ? JSON.parse(msg) : msg;
+    link.send(m, { pose: m[0] === 't' }); return true;
+  }
   if (!ws || ws.readyState !== 1 || !linked) return false;
   if (ws.bufferedAmount > 4000) return false; // rede lenta: descartar amostras antigas (a seguinte substitui)
   ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg)); return true;
@@ -99,6 +108,33 @@ setInterval(() => {
   sendWS(m);
 }, 700);
 addEventListener('pagehide', () => { try { ws?.close(1000); for (const p of peers.values()) p.pc.close(); } catch { /* */ } });
+
+// ---------------- Versão online (sem programa no PC) ----------------
+let link = null;
+const pcs = new Map();                       // ecrãs (PCs) vistos recentemente
+const activePCs = () => { let n = 0; const t = Date.now(); for (const [id, ts] of pcs) { if (t - ts < 5000) n++; else pcs.delete(id); } return n; };
+async function startOnline() {
+  setStatus('wait', 'A ligar à Internet…');
+  link = new OnlineLink({
+    ...ROOM, role: 'tel',
+    onMessage: (m, from) => {
+      if (m[0] === 'pc-hello') {
+        pcs.set(from, Date.now()); displayCount = activePCs();
+        if (!linked) { linked = true; downSince = 0; recal(); }
+        statusLinked(); return;
+      }
+      onMsg(m, 'net');
+    },
+    onStatus: (s) => { if (!s.brokers) setStatus('wait', 'Sem Internet — a tentar de novo…'); else if (!linked) setStatus('wait', 'À espera do PC — abra a casa no computador'); },
+  });
+  await link.start();
+  const hello = () => link.send(['tel-hello', link.id]);
+  hello(); setInterval(hello, 1500);
+  setInterval(() => {
+    displayCount = activePCs();
+    if (linked && !displayCount) { linked = false; for (const p of peers.values()) p.pc.close(); peers.clear(); setStatus('wait', 'PC desligado — à espera…'); }
+  }, 1000);
+}
 
 // Modo "só telemóvel": continuar a procurar o PC e ligar-se automaticamente quando aparecer
 async function findPC() {
@@ -127,7 +163,7 @@ const peers = new Map();
 const openDCs = () => [...peers.values()].filter((p) => p.open).length;
 const ICE = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478'] }];
 async function startRTC(target) {
-  if (!window.RTCPeerConnection || !target) return;
+  if (!window.RTCPeerConnection || !target || hash.has('nop2p')) return; // nop2p: teste do caminho pela Internet
   try { peers.get(target)?.pc.close(); } catch { /* */ }
   const pc = new RTCPeerConnection({ iceServers: ICE });
   const dc = pc.createDataChannel('pose', { ordered: false, maxRetransmits: 0 });

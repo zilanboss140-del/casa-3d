@@ -3,12 +3,13 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { createMaterials, setAnisotropy, FLOOR_OPTIONS, WALL_COLORS, ACCENT_COLORS } from './materials.js';
-import { buildHouse, ROOMS, toW, LOT } from './house.js';
+import { buildHouse, ROOMS, toW, LOT, moveBlocked } from './house.js';
 import { remote, initRemote, drawQR, newCode, sendToPhone } from './remote.js';
 import { rotY } from './motion.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
+const HAD_ROOM = location.hash.includes('sala='); // aberto pelo link do PC com a sala
 const SHOT = params.has('shot');
 const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches;
 const ldp = $('ldp');
@@ -200,6 +201,7 @@ const keys = new Set();
 const joy = { x: 0, y: 0 };
 const yawTo = (dx, dy) => Math.atan2(-dx, -dy);
 
+const blockedAt = (x, z) => moveBlocked(house.colliders, player.pos.x, player.pos.z, x, z, player.radius);
 function collides(x, z) {
   const r = player.radius;
   for (const c of house.colliders) {
@@ -296,8 +298,8 @@ function updatePlayer(dt) {
     fpCam.getWorldDirection(tmpV); tmpV.y = 0; tmpV.normalize();
     const dx = (tmpV.x * f - tmpV.z * s) * speed * dt;
     const dz = (tmpV.z * f + tmpV.x * s) * speed * dt;
-    if (!collides(player.pos.x + dx, player.pos.z)) player.pos.x += dx;
-    if (!collides(player.pos.x, player.pos.z + dz)) player.pos.z += dz;
+    if (!blockedAt(player.pos.x + dx, player.pos.z)) player.pos.x += dx;
+    if (!blockedAt(player.pos.x, player.pos.z + dz)) player.pos.z += dz;
     player.bob += dt * speed * 6;
     if (state.mode === 'tour') setMode('walk');
   }
@@ -349,8 +351,8 @@ function applyRemoteMove(dt) {
   const mx = wx * k, mz = wz * k;
   remote.pending = [px * (1 - k), pz * (1 - k)];
   let bx = false, bz = false;
-  if (!collides(player.pos.x + mx, player.pos.z)) player.pos.x += mx; else bx = true;
-  if (!collides(player.pos.x, player.pos.z + mz)) player.pos.z += mz; else bz = true;
+  if (!blockedAt(player.pos.x + mx, player.pos.z)) player.pos.x += mx; else bx = true;
+  if (!blockedAt(player.pos.x, player.pos.z + mz)) player.pos.z += mz; else bz = true;
   if (bx || bz) {
     // não acumular movimento contra a parede: descartar só a componente bloqueada (desliza ao longo da parede)
     const [rx, rz] = rotY(remote.pending[0], remote.pending[1], remote.baseYaw);
@@ -366,7 +368,8 @@ function buildRemoteUI() {
   $('pairBtn').onclick = openPair;
   $('pairLanding').onclick = openPair;
   $('pairClose').onclick = () => modal.classList.add('hidden');
-  $('pairNew').onclick = () => newCode();
+  $('pairNew').onclick = () => { if (confirm('Gerar um QR novo? O QR antigo deixa de funcionar.')) newCode(); };
+  $('pairSave').onclick = () => { const a = document.createElement('a'); a.href = $('pairQR').toDataURL('image/png'); a.download = 'QR-comando-casa-3d.png'; a.click(); };
   $('remoteOn').onchange = (e) => { remote.enabled = e.target.checked; remote.needAlign = true; remote.pending = [0, 0]; remote.alignYaw = remote.target ? remote.target.yaw : null; };
   let lastUrl = '';
   function showSession(s) {
@@ -374,13 +377,16 @@ function buildRemoteUI() {
     if (qurl && qurl !== lastUrl) { lastUrl = qurl; drawQR($('pairQR'), qurl); }
     $('pairCode').textContent = s.code ? s.code.replace(/(\d{3})(\d{3})/, '$1 $2') : '—';
     $('pairUrl').textContent = s.permanentUrl ? 'QR permanente — pode imprimir; serve sempre' : (s.url || 'Sem rede — ligue o PC ao Wi-Fi');
-    $('pairNet').textContent = s.tunnel ? 'Ligação segura HTTPS (túnel) — funciona em Android e iPhone' : 'Rede local (aceite o aviso de certificado no telemóvel)';
+    $('pairNet').textContent = s.online ? (s.brokers ? `Ligação online cifrada (${s.brokers}/2 servidores) — funciona em qualquer PC e telemóvel` : 'A ligar à Internet…')
+      : s.tunnel ? 'Ligação segura HTTPS (túnel) — funciona em Android e iPhone' : 'Rede local (aceite o aviso de certificado no telemóvel)';
+    $('pairNew').classList.toggle('hidden', !s.online); $('pairSave').classList.toggle('hidden', !s.online);
+    if (s.online) $('pairUrl').textContent = 'QR desta casa — guarde-o ou imprima-o: serve sempre neste PC';
     state.codeExp = s.exp;
   }
   setInterval(() => {
     if (state.codeExp) { const left = Math.max(0, Math.round((state.codeExp - Date.now()) / 1000)); $('pairExp').textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`; }
     const t = remote.target, on = remote.linked;
-    $('remoteStatus').innerHTML = !remote.hub ? 'Indisponível nesta versão online'
+    $('remoteStatus').innerHTML = !remote.hub && !remote.online ? 'A preparar…'
       : on ? `<b class="ok">Telemóvel ligado</b> · ${t ? (t.m === 'xr' ? '6DoF ARCore' : 'visual-inercial') : 'a aguardar sensores'}` : 'Nenhum telemóvel ligado';
     const st = remote.stat && performance.now() - remote.stat.at < 6000 ? remote.stat : null;
     $('remoteStats').textContent = on && t ? (st && st.m === 'vio' ? `passos ${st.steps} · sensores ${st.sensorHz} Hz · ` : '') + `${remote.direct ? 'Wi-Fi directo' : 'Internet'} · ${remote.rtt ?? '—'} ms · ${remote.hz} Hz · X ${t.x.toFixed(2)} Z ${(-t.z).toFixed(2)} · ${t.v.toFixed(1)} m/s` : '';
@@ -397,7 +403,7 @@ function buildRemoteUI() {
       $('pairBtn').disabled = !ok; $('remoteOn').disabled = !ok;
       $('pairLanding').classList.toggle('hidden', !ok);
       $('remoteHelp').classList.toggle('hidden', ok);
-      if (ok && params.has('comando') && !SHOT) openPair();
+      if (ok && (params.has('comando') || HAD_ROOM) && !SHOT && !remote.linked) openPair();
     },
     onSession(s) { showSession(s); },
     onPeer(on) {

@@ -1,14 +1,14 @@
 {
     "name":  "casa-3d",
     "version":  "1.0.0",
-    "description":  "Visita virtual 3D interactiva de uma residÃƒÂªncia contemporÃƒÂ¢nea (Three.js)",
+    "description":  "Visita virtual 3D interactiva de uma residÃƒÆ’Ã‚Âªncia contemporÃƒÆ’Ã‚Â¢nea (Three.js)",
     "main":  "index.js",
     "scripts":  {
                     "build":  "esbuild src/main.js --bundle --minify --format=esm --target=es2020 --outfile=app.js \u0026\u0026 esbuild src/controller.js --bundle --minify --format=esm --target=es2020 --outfile=comando.js",
                     "serve":  "node serve.mjs 5181",
                     "qr":  "node qr.mjs",
                     "comando":  "node hub/server.mjs --open",
-                    "test":  "node test/motion.test.mjs \u0026\u0026 node test/e2e.test.mjs"
+                    "test":  "node test/motion.test.mjs \u0026\u0026 node test/e2e.test.mjs \u0026\u0026 node test/online.test.mjs"
                 },
     "keywords":  [
 
@@ -17,6 +17,7 @@
     "license":  "ISC",
     "type":  "module",
     "dependencies":  {
+                         "mqtt":  "^5.17.0",
                          "qrcode":  "^1.5.4",
                          "selfsigned":  "^5.5.0",
                          "three":  "^0.187.0",

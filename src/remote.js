@@ -2,6 +2,7 @@
 // Transporte: WebSocket via hub + canal directo WebRTC (P2P pelo Wi-Fi) quando a rede o permite.
 import QRCode from 'qrcode';
 import { wrap } from './motion.js';
+import { OnlineLink, newRoom, validRoom } from './online.js';
 
 export const remote = {
   hub: false, linked: false, enabled: true, info: null, ws: null,
@@ -14,7 +15,10 @@ export const remote = {
 };
 const myId = Math.random().toString(36).slice(2, 10);
 
-function sendWS(msg) { if (remote.ws && remote.ws.readyState === 1) remote.ws.send(JSON.stringify(msg)); }
+function sendWS(msg) {
+  if (remote.online) { link?.send(msg, { pose: msg[0] === 'pose' }); return; }
+  if (remote.ws && remote.ws.readyState === 1) remote.ws.send(JSON.stringify(msg));
+}
 export function sendToPhone(msg) {
   if (!remote.linked) return;
   if (dcOpen) { try { dc.send(JSON.stringify(msg)); return; } catch { /* recurso */ } }
@@ -117,11 +121,77 @@ export async function initRemote(ui) {
     const j = r.ok ? await r.json() : null;
     remote.hub = !!(j && j.hub);
   } catch { remote.hub = false; }
-  ui.onHub(remote.hub);
-  if (remote.hub) connectDisplay(ui);
+  if (remote.hub) { ui.onHub(true); connectDisplay(ui); }
+  else startOnlinePC(ui);                   // sem programa local: versão online
 }
 
 export async function drawQR(canvas, url) {
   await QRCode.toCanvas(canvas, url, { width: 300, margin: 2, errorCorrectionLevel: 'M', color: { dark: '#111214', light: '#ffffff' } });
 }
-export async function newCode() { await fetch('api/session?new=1', { cache: 'no-store' }); }
+export async function newCode() {
+  if (remote.online) { const r = newRoom(); saveRoom(r); startLink(r); return; }
+  await fetch('api/session?new=1', { cache: 'no-store' });
+}
+
+// ---------------- Versão ONLINE (sem programa no PC) ----------------
+// A sala e a chave ficam guardadas neste navegador (o QR fica igual sempre) ou vêm do endereço (#sala=…&chave=…).
+const PAGES = 'https://zilanboss140-del.github.io/casa-3d/';
+let link = null, uiRef = null, phoneId = null, phoneSeen = 0, lastHello = 0, helloTimer = 0;
+function loadRoom() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  const fromUrl = { sala: h.get('sala'), chave: h.get('chave') };
+  if (validRoom(fromUrl)) { saveRoom(fromUrl); history.replaceState(null, '', location.pathname + location.search); return fromUrl; }
+  try { const s = JSON.parse(localStorage.getItem('casa3d-sala') || 'null'); if (validRoom(s)) return s; } catch { /* */ }
+  const r = newRoom(); saveRoom(r); return r;
+}
+function saveRoom(r) { try { localStorage.setItem('casa3d-sala', JSON.stringify(r)); } catch { /* */ } }
+export function phoneUrl(r) {
+  const base = location.hostname.endsWith('github.io') ? new URL('comando.html', location.href).href : PAGES + 'comando.html';
+  return `${base}#sala=${r.sala}&chave=${r.chave}`;
+}
+export function pcUrl(r) { return `${PAGES}#sala=${r.sala}&chave=${r.chave}`; }
+function startLink(room) {
+  try { link?.close(); } catch { /* */ }
+  dropPhone();
+  remote.room = room;
+  remote.info = { online: true, permanentUrl: phoneUrl(room), pcUrl: pcUrl(room), brokers: 0 };
+  uiRef?.onSession(remote.info);
+  link = new OnlineLink({
+    ...room, role: 'pc',
+    onMessage: (m, from) => onOnline(m, from),
+    onStatus: (s) => { remote.info.brokers = s.brokers; uiRef?.onSession(remote.info); },
+  });
+  link.start().then(() => link.send(['pc-hello', link.id]));
+}
+function dropPhone() {
+  const was = remote.linked;
+  remote.linked = false; remote.target = null; remote.pending = [0, 0]; phoneId = null;
+  dcOpen = false; remote.direct = false; try { pc?.close(); } catch { /* */ }
+  if (was) uiRef?.onPeer(false);
+}
+function onOnline(m, from) {
+  if (m[0] === 'tel-hello' || m[0] === 't' || m[0] === 'stat' || m[0] === 'ping') {
+    phoneSeen = Date.now();
+    if (!remote.linked || phoneId !== from) {
+      const fresh = !remote.linked;
+      phoneId = from; remote.linked = true;
+      remote.needAlign = true; remote.cal = null; remote.seq = 0;
+      if (fresh) uiRef?.onPeer(true);
+      lastHello = Date.now(); helloRTC();            // pedir o canal directo pelo Wi-Fi
+    }
+  }
+  if (m[0] === 'tel-hello') return;
+  if (m[0] === 'rtc') onRTC(m[1]);
+  else handle(m, 'net');
+}
+async function startOnlinePC(ui) {
+  uiRef = ui; remote.online = true;
+  ui.onHub(true);
+  startLink(loadRoom());
+  clearInterval(helloTimer);
+  helloTimer = setInterval(() => {
+    link?.send(['pc-hello', link.id]);
+    if (remote.linked && Date.now() - phoneSeen > 5000) dropPhone();          // telemóvel saiu
+    else if (remote.linked && !dcOpen && Date.now() - lastHello > 10000) { lastHello = Date.now(); helloRTC(); } // tentar P2P de novo
+  }, 1500);
+}

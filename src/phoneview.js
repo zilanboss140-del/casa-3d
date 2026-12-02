@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { createMaterials, setAnisotropy } from './materials.js';
-import { buildHouse, ROOMS, toW, LOT } from './house.js';
+import { buildHouse, ROOMS, toW, LOT, moveBlocked } from './house.js';
 import { rotY, wrap } from './motion.js';
 
 export function createPhoneView(container) {
@@ -82,8 +82,8 @@ export function createPhoneView(container) {
       const mx = wx * k, mz = wz * k;
       st.pending = [st.pending[0] * (1 - k), st.pending[1] * (1 - k)];
       let bx = false, bz = false;
-      if (!collides(P.x + mx, P.z)) P.x += mx; else bx = true;
-      if (!collides(P.x, P.z + mz)) P.z += mz; else bz = true;
+      if (!moveBlocked(house.colliders, P.x, P.z, P.x + mx, P.z, R)) P.x += mx; else bx = true;
+      if (!moveBlocked(house.colliders, P.x, P.z, P.x, P.z + mz, R)) P.z += mz; else bz = true;
       if (bx || bz) {
         const [rx, rz] = rotY(st.pending[0], st.pending[1], st.baseYaw);
         st.pending = rotY(bx ? 0 : rx, bz ? 0 : rz, -st.baseYaw);

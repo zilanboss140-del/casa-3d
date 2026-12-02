@@ -25,6 +25,23 @@ export const ROOMS = [
 ];
 
 export const LOT = { x1: -1.5, y1: -2.5, x2: 13.5, y2: 17 };
+// Colisões (círculo do corpo contra caixas). Um movimento só é recusado se AUMENTAR a sobreposição:
+// assim, se a personagem ficar encostada (1 cm dentro de um móvel por arredondamentos ou correcções),
+// continua a poder deslizar ao longo dele ou afastar-se — nunca fica presa.
+export function penetration(colliders, x, z, r) {
+  let p = 0;
+  for (const c of colliders) {
+    const cx = Math.max(c.minX, Math.min(x, c.maxX)), cz = Math.max(c.minZ, Math.min(z, c.maxZ));
+    const d = r - Math.hypot(x - cx, z - cz);
+    if (d > p) p = d;
+  }
+  return p;
+}
+export function moveBlocked(colliders, x0, z0, x1, z1, r) {
+  const p1 = penetration(colliders, x1, z1, r);
+  if (p1 <= 0) return false;
+  return p1 > penetration(colliders, x0, z0, r) + 1e-6;
+}
 
 export function buildHouse(M) {
   const root = new THREE.Group();
